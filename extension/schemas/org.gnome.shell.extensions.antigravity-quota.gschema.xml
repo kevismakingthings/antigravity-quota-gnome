@@ -1,0 +1,105 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<schemalist>
+  <schema id="org.gnome.shell.extensions.antigravity-quota"
+          path="/org/gnome/shell/extensions/antigravity-quota/">
+
+    <key name="show-topbar" type="b">
+      <default>true</default>
+      <summary>Show GNOME top-bar indicator</summary>
+      <description>Display the Antigravity quota pill and Material 3 popover in the Ubuntu top bar.</description>
+    </key>
+
+    <key name="topbar-position" type="s">
+      <choices>
+        <choice value="left"/>
+        <choice value="center"/>
+        <choice value="right"/>
+      </choices>
+      <default>'right'</default>
+      <summary>Top-bar alignment</summary>
+      <description>Which section of the GNOME top bar holds the Antigravity Quota indicator.</description>
+    </key>
+
+    <key name="show-desktop-widget" type="b">
+      <default>true</default>
+      <summary>Show pinned desktop widget</summary>
+      <description>Pin the Material 3 Antigravity Quota card directly onto the Ubuntu Wayland desktop wallpaper layer.</description>
+    </key>
+
+    <key name="desktop-corner" type="s">
+      <choices>
+        <choice value="top-right"/>
+        <choice value="bottom-right"/>
+        <choice value="top-left"/>
+        <choice value="bottom-left"/>
+      </choices>
+      <default>'top-right'</default>
+      <summary>Desktop widget anchor corner</summary>
+      <description>Corner of the primary monitor work area where the pinned desktop widget is anchored.</description>
+    </key>
+
+    <key name="desktop-margin-x" type="i">
+      <range min="0" max="400"/>
+      <default>24</default>
+      <summary>Horizontal desktop margin (px)</summary>
+    </key>
+
+    <key name="desktop-margin-y" type="i">
+      <range min="0" max="400"/>
+      <default>24</default>
+      <summary>Vertical desktop margin (px)</summary>
+    </key>
+
+    <key name="desktop-opacity" type="i">
+      <range min="50" max="100"/>
+      <default>96</default>
+      <summary>Desktop widget opacity (%)</summary>
+    </key>
+
+    <key name="expand-models-default" type="b">
+      <default>true</default>
+      <summary>Expand model quota groups by default</summary>
+    </key>
+
+    <key name="theme-mode" type="s">
+      <choices>
+        <choice value="auto"/>
+        <choice value="dark"/>
+        <choice value="light"/>
+      </choices>
+      <default>'auto'</default>
+      <summary>Surface theme</summary>
+      <description>Follow Ubuntu Dark/Light style automatically or force Dark or Light Material 3 surfaces.</description>
+    </key>
+
+    <key name="warn-threshold" type="i">
+      <range min="5" max="50"/>
+      <default>20</default>
+      <summary>Low-quota warning threshold (%)</summary>
+    </key>
+
+    <key name="enable-notifications" type="b">
+      <default>true</default>
+      <summary>Enable Ubuntu desktop notifications</summary>
+      <description>Notify when a quota bucket drops below the warning threshold or refreshes after a reset.</description>
+    </key>
+
+    <key name="demo-mode" type="b">
+      <default>false</default>
+      <summary>Enable Demo / Preview Mode</summary>
+      <description>Display realistic sample Antigravity plans and live countdowns without requiring `agy` sign-in.</description>
+    </key>
+
+    <key name="demo-scenario" type="s">
+      <choices>
+        <choice value="pro"/>
+        <choice value="low"/>
+        <choice value="ultra"/>
+        <choice value="team"/>
+      </choices>
+      <default>'pro'</default>
+      <summary>Demo scenario</summary>
+    </key>
+
+  </schema>
+</schemalist>

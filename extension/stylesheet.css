@@ -1,0 +1,440 @@
+/*
+ * Antigravity Quota — Material 3 Expressive Stylesheet for GNOME Shell 48/49/50
+ * Uses explicit GNOME St CSS rules (no CSS custom properties) for zero warnings
+ * and crisp Dark & Light Ubuntu surface parity.
+ */
+
+/* ── Top-Bar Indicator Pill ─────────────────────────────────────────────── */
+.agq-topbar-box {
+  spacing: 6px;
+  padding: 2px 10px;
+  border-radius: 999px;
+}
+
+.agq-topbar-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+}
+
+.agq-topbar-icon {
+  icon-size: 14px;
+}
+
+.agq-topbar-label {
+  font-size: 12px;
+  font-weight: 600;
+  font-feature-settings: "tnum";
+}
+
+/* Remove default PopupBaseMenuItem padding/hover box around our Material 3 card */
+.agq-popover-item {
+  padding: 6px;
+  background-color: transparent;
+}
+.agq-popover-item:hover,
+.agq-popover-item:active,
+.agq-popover-item:focus {
+  background-color: transparent;
+}
+
+/* ── Outer Material 3 Card Shell ────────────────────────────────────────── */
+.agq-card {
+  width: 356px;
+  border-radius: 26px;
+  padding: 18px;
+  spacing: 12px;
+}
+
+.agq-card-desktop {
+  box-shadow: 0 18px 46px rgba(0, 0, 0, 0.42);
+}
+
+.agq-card-popover {
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.24);
+}
+
+/* Dark Surface Tokens */
+.agq-dark {
+  background-color: rgba(27, 29, 35, 0.94);
+  color: #e3e3e3;
+  border: 1px solid rgba(255, 255, 255, 0.10);
+}
+
+/* Light Surface Tokens */
+.agq-light {
+  background-color: rgba(255, 255, 255, 0.96);
+  color: #1f1f1f;
+  border: 1px solid rgba(15, 23, 42, 0.10);
+}
+
+/* ── Header / Identity Row ──────────────────────────────────────────────── */
+.agq-header {
+  spacing: 10px;
+}
+
+.agq-spark-badge {
+  width: 36px;
+  height: 36px;
+  border-radius: 12px;
+}
+.agq-dark .agq-spark-badge {
+  background-color: rgba(138, 180, 248, 0.16);
+  border: 1px solid rgba(138, 180, 248, 0.24);
+}
+.agq-light .agq-spark-badge {
+  background-color: #d3e3fd;
+  border: 1px solid rgba(26, 115, 232, 0.18);
+}
+
+.agq-dark .agq-spark-icon {
+  color: #8ab4f8;
+}
+.agq-light .agq-spark-icon {
+  color: #1a73e8;
+}
+
+.agq-identity-col {
+  spacing: 2px;
+}
+
+.agq-title-row {
+  spacing: 7px;
+}
+
+.agq-app-title {
+  font-size: 14px;
+  font-weight: 700;
+}
+
+.agq-plan-pill {
+  font-size: 11px;
+  font-weight: 600;
+  padding: 2px 9px;
+  border-radius: 999px;
+}
+.agq-dark .agq-plan-pill {
+  background-color: rgba(138, 180, 248, 0.18);
+  color: #d3e3fd;
+}
+.agq-light .agq-plan-pill {
+  background-color: #d3e3fd;
+  color: #041e49;
+}
+
+.agq-account-email {
+  font-size: 12px;
+}
+.agq-dark .agq-account-email {
+  color: #b3b9c4;
+}
+.agq-light .agq-account-email {
+  color: #444746;
+}
+
+.agq-header-actions {
+  spacing: 6px;
+}
+
+.agq-icon-btn {
+  width: 30px;
+  height: 30px;
+  border-radius: 999px;
+  transition-duration: 150ms;
+}
+.agq-dark .agq-icon-btn {
+  background-color: #262932;
+  color: #b3b9c4;
+}
+.agq-dark .agq-icon-btn:hover {
+  background-color: #343946;
+  color: #ffffff;
+}
+.agq-light .agq-icon-btn {
+  background-color: #eef3fb;
+  color: #444746;
+}
+.agq-light .agq-icon-btn:hover {
+  background-color: #dce7f8;
+  color: #1f1f1f;
+}
+.agq-icon-btn-busy {
+  opacity: 0.65;
+}
+
+/* ── Alert Banner ───────────────────────────────────────────────────────── */
+.agq-alert {
+  border-radius: 16px;
+  padding: 10px 12px;
+  spacing: 8px;
+}
+.agq-alert-text {
+  font-size: 12px;
+  line-height: 1.35;
+}
+
+.agq-dark .agq-alert-warn {
+  background-color: rgba(253, 214, 99, 0.14);
+  color: #fdd663;
+}
+.agq-light .agq-alert-warn {
+  background-color: #fef7e0;
+  color: #8c4d00;
+}
+
+.agq-dark .agq-alert-danger {
+  background-color: rgba(242, 139, 130, 0.16);
+  color: #f28b82;
+}
+.agq-light .agq-alert-danger {
+  background-color: #fce8e6;
+  color: #b31412;
+}
+
+.agq-dark .agq-alert-info {
+  background-color: rgba(138, 180, 248, 0.14);
+  color: #aecbfa;
+}
+.agq-light .agq-alert-info {
+  background-color: #e8f0fe;
+  color: #174ea6;
+}
+
+/* ── Tonal Containers ───────────────────────────────────────────────────── */
+.agq-tonal-hero {
+  border-radius: 20px;
+  padding: 14px 15px;
+  spacing: 9px;
+}
+.agq-tonal-tile {
+  border-radius: 16px;
+  padding: 10px 13px;
+  spacing: 7px;
+}
+
+.agq-dark .agq-tonal-hero,
+.agq-dark .agq-tonal-tile {
+  background-color: #262932;
+  border: 1px solid rgba(255, 255, 255, 0.07);
+}
+.agq-light .agq-tonal-hero,
+.agq-light .agq-tonal-tile {
+  background-color: #f1f5fb;
+  border: 1px solid rgba(15, 23, 42, 0.06);
+}
+
+.agq-hairline {
+  height: 1px;
+  margin-top: 3px;
+  margin-bottom: 3px;
+}
+.agq-dark .agq-hairline {
+  background-color: rgba(255, 255, 255, 0.09);
+}
+.agq-light .agq-hairline {
+  background-color: rgba(15, 23, 42, 0.08);
+}
+
+/* ── Typography & Semantic Tones ────────────────────────────────────────── */
+.agq-hero-title {
+  font-size: 15px;
+  font-weight: 700;
+}
+
+.agq-pct-box {
+  spacing: 4px;
+}
+
+.agq-hero-pct {
+  font-size: 22px;
+  font-weight: 700;
+  font-feature-settings: "tnum";
+}
+
+.agq-hero-pct-unit {
+  font-size: 12px;
+  padding-bottom: 3px;
+}
+.agq-dark .agq-hero-pct-unit,
+.agq-dark .agq-label-muted,
+.agq-dark .agq-body-muted,
+.agq-dark .agq-meta-subtle,
+.agq-dark .agq-tile-subtitle,
+.agq-dark .agq-section-heading,
+.agq-dark .agq-footer-text {
+  color: #b3b9c4;
+}
+.agq-light .agq-hero-pct-unit,
+.agq-light .agq-label-muted,
+.agq-light .agq-body-muted,
+.agq-light .agq-meta-subtle,
+.agq-light .agq-tile-subtitle,
+.agq-light .agq-section-heading,
+.agq-light .agq-footer-text {
+  color: #444746;
+}
+
+.agq-label-muted,
+.agq-body-muted,
+.agq-meta-subtle,
+.agq-meta-strong,
+.agq-tile-subtitle,
+.agq-section-heading,
+.agq-footer-text {
+  font-size: 12px;
+}
+
+.agq-meta-strong,
+.agq-mono-strong {
+  font-size: 12px;
+  font-weight: 600;
+  font-feature-settings: "tnum";
+}
+
+.agq-tile-title {
+  font-size: 12.5px;
+  font-weight: 600;
+}
+
+.agq-meta-row {
+  spacing: 8px;
+}
+
+.agq-models-section {
+  spacing: 7px;
+}
+.agq-section-heading-row {
+  padding: 0 4px;
+}
+.agq-tile-right {
+  spacing: 1px;
+}
+
+/* Semantic accent text tones */
+.agq-dark .agq-tone-primary { color: #8ab4f8; }
+.agq-light .agq-tone-primary { color: #1a73e8; }
+
+.agq-dark .agq-tone-partner { color: #c58af9; }
+.agq-light .agq-tone-partner { color: #7b42f6; }
+
+.agq-dark .agq-tone-good { color: #81c995; }
+.agq-light .agq-tone-good { color: #188038; }
+
+.agq-dark .agq-tone-warn { color: #fdd663; }
+.agq-light .agq-tone-warn { color: #b06000; }
+
+.agq-dark .agq-tone-danger { color: #f28b82; }
+.agq-light .agq-tone-danger { color: #c5221f; }
+
+/* Status Chips */
+.agq-chip {
+  font-size: 11px;
+  font-weight: 600;
+  padding: 3px 9px;
+  border-radius: 999px;
+}
+.agq-dark .agq-chip-good {
+  background-color: rgba(129, 201, 149, 0.16);
+  color: #81c995;
+}
+.agq-light .agq-chip-good {
+  background-color: #e6f4ea;
+  color: #137333;
+}
+
+.agq-credit-pill {
+  font-size: 11px;
+  font-weight: 600;
+  padding: 1px 8px;
+  border-radius: 999px;
+  font-feature-settings: "tnum";
+}
+.agq-dark .agq-credit-pill {
+  background-color: #303440;
+  color: #e3e3e3;
+}
+.agq-light .agq-credit-pill {
+  background-color: #e2eaf6;
+  color: #1f1f1f;
+}
+
+/* ── Material 3 Pill Switch ─────────────────────────────────────────────── */
+.agq-credits-row {
+  spacing: 10px;
+}
+
+.agq-switch {
+  width: 42px;
+  height: 24px;
+  border-radius: 999px;
+  padding: 3px;
+  transition-duration: 150ms;
+}
+
+.agq-dark .agq-switch-on {
+  background-color: #8ab4f8;
+}
+.agq-light .agq-switch-on {
+  background-color: #1a73e8;
+}
+
+.agq-dark .agq-switch-off {
+  background-color: #3b404e;
+}
+.agq-light .agq-switch-off {
+  background-color: #c4cdd8;
+}
+
+.agq-switch-thumb {
+  width: 18px;
+  height: 18px;
+  border-radius: 999px;
+}
+.agq-dark .agq-switch-on .agq-switch-thumb {
+  background-color: #062e6f;
+}
+.agq-light .agq-switch-on .agq-switch-thumb {
+  background-color: #ffffff;
+}
+.agq-dark .agq-switch-off .agq-switch-thumb {
+  background-color: #b3b9c4;
+}
+.agq-light .agq-switch-off .agq-switch-thumb {
+  background-color: #ffffff;
+}
+
+/* ── Footer & Status Dots ───────────────────────────────────────────────── */
+.agq-footer {
+  spacing: 7px;
+  padding: 0 2px;
+}
+
+.agq-status-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+}
+
+.agq-dot-primary { background-color: #8ab4f8; }
+.agq-dot-good { background-color: #81c995; }
+.agq-dot-warn { background-color: #fdd663; }
+.agq-dot-danger { background-color: #f28b82; }
+
+.agq-link-btn {
+  font-size: 12px;
+  font-weight: 600;
+  padding: 2px 6px;
+  border-radius: 8px;
+}
+.agq-dark .agq-link-btn {
+  color: #8ab4f8;
+}
+.agq-dark .agq-link-btn:hover {
+  background-color: rgba(138, 180, 248, 0.14);
+}
+.agq-light .agq-link-btn {
+  color: #1a73e8;
+}
+.agq-light .agq-link-btn:hover {
+  background-color: rgba(26, 115, 232, 0.10);
+}

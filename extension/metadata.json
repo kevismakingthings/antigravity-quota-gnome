@@ -1,0 +1,14 @@
+{
+  "uuid": "antigravity-quota@kevismakingthings.github.io",
+  "name": "Antigravity Quota",
+  "description": "Google Material 3 Expressive desktop widget and GNOME top-bar indicator for Antigravity plan usage, model limits, AI credits, and reset dates.",
+  "url": "https://github.com/kevismakingthings/antigravity-quota-gnome",
+  "settings-schema": "org.gnome.shell.extensions.antigravity-quota",
+  "gettext-domain": "antigravity-quota",
+  "shell-version": [
+    "48",
+    "49",
+    "50"
+  ],
+  "version": 1
+}
