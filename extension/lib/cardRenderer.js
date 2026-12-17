@@ -60,6 +60,10 @@ function createPillGauge({fraction, tone, isDark, height = 8}) {
     area.connect('repaint', widget => {
         const cr = widget.get_context();
         const [width, h] = widget.get_surface_size();
+        if (width <= 0 || h <= 0) {
+            cr.$dispose();
+            return;
+        }
         const radius = h / 2;
 
         // Track
@@ -81,18 +85,21 @@ function createPillGauge({fraction, tone, isDark, height = 8}) {
     return area;
 }
 
-function makeLabel(text, styleClass, extra = {}) {
+function makeLabel(text, styleClass, options = {}) {
+    const {wrap = false, ellipsize = true, ...actorProps} = options;
     const label = new St.Label({
         text: text ?? '',
         style_class: styleClass,
-        ...extra,
+        ...actorProps,
     });
-    if (extra.wrap) {
+    if (wrap) {
         label.clutter_text.line_wrap = true;
         label.clutter_text.line_wrap_mode = Pango.WrapMode.WORD_CHAR;
         label.clutter_text.ellipsize = Pango.EllipsizeMode.NONE;
-    } else if (extra.ellipsize !== false) {
+    } else if (ellipsize) {
         label.clutter_text.ellipsize = Pango.EllipsizeMode.END;
+    } else {
+        label.clutter_text.ellipsize = Pango.EllipsizeMode.NONE;
     }
     return label;
 }
@@ -319,7 +326,7 @@ export class QuotaCard {
 
             card.add_child(makeLabel(vm.workspaceNote, 'agq-body-muted', {wrap: true}));
 
-            const sep = new St.Widget({style_class: 'agq-hairline', x_expand: true});
+            const sep = new St.Bin({style_class: 'agq-hairline', x_expand: true, height: 1});
             card.add_child(sep);
             card.add_child(makeLabel(vm.workspaceCycle, 'agq-meta-subtle', {wrap: true}));
             return card;
@@ -379,7 +386,7 @@ export class QuotaCard {
 
         // Secondary Weekly Rate Limit row (when both 5-hour & weekly exist)
         if (vm.shortWindow && vm.weeklyWindow) {
-            card.add_child(new St.Widget({style_class: 'agq-hairline', x_expand: true}));
+            card.add_child(new St.Bin({style_class: 'agq-hairline', x_expand: true, height: 1}));
 
             const wk = vm.weeklyWindow;
             const wkPct = wk.pct ?? 0;
@@ -527,6 +534,9 @@ export class QuotaCard {
                 y_align: Clutter.ActorAlign.CENTER,
                 child: new St.Bin({
                     style_class: 'agq-switch-thumb',
+                    width: 18,
+                    height: 18,
+                    x_expand: true,
                     x_align: credits.enabled ? Clutter.ActorAlign.END : Clutter.ActorAlign.START,
                     y_align: Clutter.ActorAlign.CENTER,
                 }),
@@ -555,8 +565,10 @@ export class QuotaCard {
         const dotTone = vm.status === 'error'
             ? 'agq-dot-danger'
             : (vm.severity === 'warn' ? 'agq-dot-warn' : 'agq-dot-good');
-        row.add_child(new St.Widget({
+        row.add_child(new St.Bin({
             style_class: `agq-status-dot ${dotTone}`,
+            width: 7,
+            height: 7,
             y_align: Clutter.ActorAlign.CENTER,
         }));
 

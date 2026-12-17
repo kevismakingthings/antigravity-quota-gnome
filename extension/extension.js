@@ -39,15 +39,18 @@ class AntigravityIndicator extends PanelMenu.Button {
             y_align: Clutter.ActorAlign.CENTER,
         });
 
-        this._dot = new St.Widget({
+        this._dot = new St.Bin({
             style_class: 'agq-topbar-dot agq-dot-primary',
+            width: 7,
+            height: 7,
             y_align: Clutter.ActorAlign.CENTER,
         });
         box.add_child(this._dot);
 
         this._icon = new St.Icon({
             gicon: this._sparkIcon,
-            style_class: 'agq-topbar-icon',
+            icon_size: 14,
+            style_class: 'system-status-icon agq-topbar-icon',
             y_align: Clutter.ActorAlign.CENTER,
         });
         box.add_child(this._icon);
@@ -84,7 +87,11 @@ class AntigravityIndicator extends PanelMenu.Button {
     update(vm, uiState) {
         this._label.text = vm.topBarText;
         this._dot.style_class = `agq-topbar-dot agq-dot-${vm.topBarDot}`;
-        this._card.render(vm, uiState);
+        try {
+            this._card.render(vm, uiState);
+        } catch (err) {
+            console.error('[antigravity-quota] Popover render error:', err);
+        }
     }
 
     destroy() {
@@ -330,6 +337,8 @@ export default class AntigravityQuotaExtension extends Extension {
             y = workArea.y + workArea.height - cardH - marginY;
         }
 
+        x = Math.max(workArea.x, Math.min(x, workArea.x + workArea.width - cardW));
+        y = Math.max(workArea.y, Math.min(y, workArea.y + workArea.height - cardH));
         this._desktopContainer.set_position(Math.round(x), Math.round(y));
     }
 
@@ -340,7 +349,10 @@ export default class AntigravityQuotaExtension extends Extension {
         if (mode === 'light')
             return false;
         const scheme = this._interfaceSettings?.get_string('color-scheme') || 'default';
-        return scheme === 'prefer-dark';
+        if (scheme === 'prefer-dark')
+            return true;
+        const gtkTheme = (this._interfaceSettings?.get_string('gtk-theme') || '').toLowerCase();
+        return gtkTheme.endsWith('-dark');
     }
 
     _getStatePaths() {
@@ -574,8 +586,12 @@ export default class AntigravityQuotaExtension extends Extension {
 
         this._indicator?.update(vm, uiState);
         if (this._desktopCard) {
-            this._desktopCard.render(vm, uiState);
-            this._positionDesktopWidget();
+            try {
+                this._desktopCard.render(vm, uiState);
+                this._positionDesktopWidget();
+            } catch (err) {
+                console.error('[antigravity-quota] Desktop widget render error:', err);
+            }
         }
     }
 }

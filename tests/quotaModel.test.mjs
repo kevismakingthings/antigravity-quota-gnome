@@ -85,3 +85,18 @@ test('buildViewModel handles null state gracefully', () => {
     assert.equal(vm.status, 'no_data');
     assert.ok(vm.alert);
 });
+
+test('GNOME 50 extension source avoids invalid St props and unsupported CSS', async () => {
+    const fs = await import('node:fs');
+    const cardSrc = fs.readFileSync(new URL('../extension/lib/cardRenderer.js', import.meta.url), 'utf8');
+    const extSrc = fs.readFileSync(new URL('../extension/extension.js', import.meta.url), 'utf8');
+    const cssSrc = fs.readFileSync(new URL('../extension/stylesheet.css', import.meta.url), 'utf8');
+
+    assert.doesNotMatch(cardSrc, /\bvertical\s*:\s*true\b/);
+    assert.doesNotMatch(extSrc, /\bvertical\s*:\s*true\b/);
+    assert.match(cardSrc, /const\s*\{\s*wrap\s*=\s*false,\s*ellipsize\s*=\s*true,\s*\.\.\.actorProps\s*\}/);
+    assert.match(extSrc, /icon_size\s*:\s*14/);
+    assert.doesNotMatch(cssSrc, /\bline-height\s*:/);
+    assert.doesNotMatch(cssSrc, /\bfont-feature-settings\s*:/);
+    assert.doesNotMatch(cssSrc, /\bopacity\s*:/);
+});
