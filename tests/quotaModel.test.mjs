@@ -6,8 +6,10 @@ import {
     computeLiveResetSeconds,
     formatCountdown,
     formatRelativeAge,
+    getDemoJobs,
     getDemoState,
     getSeverity,
+    normalizeJobs,
 } from '../extension/lib/quotaModel.js';
 
 const NOW_MS = Date.parse('2026-12-16T09:30:00Z');
@@ -84,6 +86,68 @@ test('buildViewModel handles null state gracefully', () => {
     const vm = buildViewModel(null, {nowMs: NOW_MS});
     assert.equal(vm.status, 'no_data');
     assert.ok(vm.alert);
+});
+
+test('normalizeJobs filters stale/completed jobs, sorts waiting first, and computes step progress', () => {
+    const jobs = normalizeJobs([
+        {
+            id: 'done-1',
+            environment: 'cli',
+            status: 'completed',
+            current_step: 'Finished',
+            updated_at: '2026-12-16T09:29:50Z',
+        },
+        {
+            id: 'stale-1',
+            environment: 'app',
+            status: 'running',
+            current_step: 'Hung step',
+            updated_at: '2026-12-16T09:10:00Z',
+        },
+        {
+            id: 'run-1',
+            environment: 'app',
+            title: 'kbsp_studio',
+            status: 'running',
+            current_step: 'Building UI',
+            step_progress: {completed: 2, total: 5, in_progress: 1},
+            active_subagents: 2,
+            started_at: '2026-12-16T09:27:00Z',
+            updated_at: '2026-12-16T09:29:55Z',
+        },
+        {
+            id: 'wait-1',
+            environment: 'cli',
+            title: 'deploy-script',
+            status: 'waiting',
+            current_step: 'Waiting for confirmation',
+            started_at: '2026-12-16T09:28:00Z',
+            updated_at: '2026-12-16T09:29:40Z',
+        },
+    ], NOW_MS);
+
+    assert.equal(jobs.length, 2);
+    assert.equal(jobs[0].id, 'wait-1');
+    assert.equal(jobs[0].isWaiting, true);
+    assert.equal(jobs[1].id, 'run-1');
+    assert.equal(jobs[1].stepBadge, 'Step 3/5');
+    assert.equal(jobs[1].stepFraction, 0.5);
+    assert.equal(jobs[1].metaText, '+2 subagents');
+    assert.equal(jobs[1].elapsed, '3m');
+});
+
+test('buildViewModel reflects running and waiting jobs in topBarText', () => {
+    const state = getDemoState('pro', NOW_MS);
+    const runningJobs = getDemoJobs('pro', NOW_MS);
+    const vmRunning = buildViewModel(state, {nowMs: NOW_MS, jobs: runningJobs, showJobsInTopBar: true});
+    assert.equal(vmRunning.runningJobCount, 2);
+    assert.equal(vmRunning.topBarText, '76% · 2 running');
+
+    const waitingJobs = getDemoJobs('low', NOW_MS);
+    const vmWaiting = buildViewModel(state, {nowMs: NOW_MS, jobs: waitingJobs, showJobsInTopBar: true});
+    assert.equal(vmWaiting.waitingJobCount, 1);
+    assert.equal(vmWaiting.topBarText, '76% · 1 waiting');
+    assert.equal(vmWaiting.topBarDot, 'warn');
 });
 
 test('GNOME 50 extension source avoids invalid St props and unsupported CSS', async () => {

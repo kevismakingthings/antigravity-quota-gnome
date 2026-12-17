@@ -20,7 +20,27 @@ if command -v systemctl >/dev/null 2>&1; then
 fi
 
 rm -rf "${EXT_DST}" "${SHARE_DST}"
-rm -f "${BIN_DST}/antigravity-quota-sync" "${BIN_DST}/antigravity-statusline-bridge"
+rm -f \
+  "${BIN_DST}/antigravity-quota-sync" \
+  "${BIN_DST}/antigravity-statusline-bridge" \
+  "${BIN_DST}/antigravity-job-hook"
+
+# Cleanly remove our hook entry from ~/.gemini/config/hooks.json without touching user hooks
+python3 - <<'PY' || true
+import json
+from pathlib import Path
+
+hooks_path = Path.home() / ".gemini" / "config" / "hooks.json"
+if hooks_path.is_file():
+    try:
+        data = json.loads(hooks_path.read_text(encoding="utf-8"))
+        if isinstance(data, dict) and "antigravity-quota-monitor" in data:
+            del data["antigravity-quota-monitor"]
+            hooks_path.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
+            print(f"  ✓ Removed antigravity-quota-monitor from {hooks_path}")
+    except Exception:
+        pass
+PY
 
 if [ -n "${XDG_RUNTIME_DIR:-}" ]; then
   rm -rf "${XDG_RUNTIME_DIR}/antigravity-quota"

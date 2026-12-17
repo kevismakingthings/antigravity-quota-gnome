@@ -134,8 +134,118 @@ export function getSeverity(pct, warnThreshold = 20) {
     return 'healthy';
 }
 
+const STALE_JOB_MS = 10 * 60 * 1000; // 10 minutes without heartbeat -> treat as inactive
+
 /**
- * Build a complete UI view-model from raw state.json data.
+ * Format elapsed runtime from an ISO start timestamp (e.g. "45s", "3m", "1h 12m").
+ * @param {string|null|undefined} isoString
+ * @param {number} nowMs
+ * @returns {string}
+ */
+export function formatElapsed(isoString, nowMs = Date.now()) {
+    if (!isoString)
+        return '';
+    const start = Date.parse(isoString);
+    if (Number.isNaN(start))
+        return '';
+    const sec = Math.max(0, Math.floor((nowMs - start) / 1000));
+    if (sec < 60)
+        return `${sec}s`;
+    const mins = Math.floor(sec / 60);
+    if (mins < 60)
+        return `${mins}m`;
+    const hours = Math.floor(mins / 60);
+    const remMins = mins % 60;
+    return `${hours}h ${String(remMins).padStart(2, '0')}m`;
+}
+
+/**
+ * Normalize raw job records from `jobs/*.json` into active Material 3 job tiles.
+ * Filters out completed/stale jobs and sorts waiting jobs first, then newest.
+ * @param {Array<object>} rawJobs
+ * @param {number} nowMs
+ * @returns {Array<object>}
+ */
+export function normalizeJobs(rawJobs, nowMs = Date.now()) {
+    if (!Array.isArray(rawJobs))
+        return [];
+
+    const ENV_LABELS = {
+        app: 'App',
+        cli: 'CLI',
+        ide: 'IDE',
+        remote: 'Remote',
+        acp: 'IDE Ext',
+    };
+
+    const active = [];
+    for (const job of rawJobs) {
+        if (!job || typeof job !== 'object')
+            continue;
+        const status = String(job.status || '').toLowerCase();
+        if (status !== 'running' && status !== 'waiting')
+            continue;
+
+        const updatedMs = job.updated_at ? Date.parse(job.updated_at) : nowMs;
+        if (!Number.isNaN(updatedMs) && (nowMs - updatedMs) > STALE_JOB_MS)
+            continue;
+
+        const envKey = String(job.environment || 'app').toLowerCase();
+        const envClass = ENV_LABELS[envKey] ? envKey : 'app';
+        const envLabel = String(job.environment_label || ENV_LABELS[envClass] || 'Antigravity');
+
+        const prog = job.step_progress && typeof job.step_progress === 'object'
+            ? job.step_progress
+            : null;
+        let stepBadge = '';
+        let stepFraction = null;
+        if (prog && typeof prog.total === 'number' && prog.total > 0) {
+            const done = Math.max(0, Math.min(prog.total, Number(prog.completed || 0)));
+            const inProg = Number(prog.in_progress || 0);
+            const currentNum = inProg > 0 ? Math.min(prog.total, done + 1) : done;
+            stepBadge = `Step ${currentNum}/${prog.total}`;
+            stepFraction = Math.min(1, (done + (inProg > 0 ? 0.5 : 0)) / prog.total);
+        } else if (typeof job.step_index === 'number' && job.step_index >= 0) {
+            stepBadge = `Step ${job.step_index + 1}`;
+        } else if (status === 'waiting') {
+            stepBadge = 'Needs input';
+        }
+
+        const subCount = Number(job.active_subagents || 0);
+        const bgCount = Number(job.background_tasks || 0);
+        const extras = [];
+        if (subCount > 0)
+            extras.push(`+${subCount} subagent${subCount === 1 ? '' : 's'}`);
+        if (bgCount > 0)
+            extras.push(`${bgCount} bg task${bgCount === 1 ? '' : 's'}`);
+
+        active.push({
+            id: String(job.id || ''),
+            envClass,
+            envLabel,
+            title: String(job.title || 'Antigravity Job'),
+            currentStep: String(job.current_step || job.phase || 'Working…'),
+            status,
+            isWaiting: status === 'waiting',
+            stepBadge,
+            stepFraction,
+            elapsed: formatElapsed(job.started_at || job.updated_at, nowMs),
+            metaText: extras.join(' · '),
+            updatedMs: Number.isNaN(updatedMs) ? 0 : updatedMs,
+        });
+    }
+
+    active.sort((a, b) => {
+        if (a.isWaiting !== b.isWaiting)
+            return a.isWaiting ? -1 : 1;
+        return b.updatedMs - a.updatedMs;
+    });
+
+    return active;
+}
+
+/**
+ * Build a complete UI view-model from raw state.json data and active jobs.
  * @param {object|null} rawState
  * @param {object} options
  * @returns {object}
@@ -144,8 +254,14 @@ export function buildViewModel(rawState, options = {}) {
     const nowMs = options.nowMs ?? Date.now();
     const warnThreshold = options.warnThreshold ?? 20;
     const includeSeconds = options.includeSeconds ?? false;
+    const showJobsInTopBar = options.showJobsInTopBar ?? true;
+    const activeJobs = normalizeJobs(options.jobs || [], nowMs);
+    const waitingCount = activeJobs.filter(j => j.isWaiting).length;
 
     if (!rawState || typeof rawState !== 'object') {
+        const jobSuffix = showJobsInTopBar && activeJobs.length > 0
+            ? (waitingCount > 0 ? `${waitingCount} waiting` : `${activeJobs.length} running`)
+            : 'Quota';
         return {
             status: 'no_data',
             sourceLabel: 'waiting for sync',
@@ -155,10 +271,13 @@ export function buildViewModel(rawState, options = {}) {
             isByok: false,
             email: '',
             severity: 'healthy',
-            topBarText: 'Quota',
-            topBarDot: 'primary',
+            topBarText: jobSuffix,
+            topBarDot: waitingCount > 0 ? 'warn' : (activeJobs.length > 0 ? 'good' : 'primary'),
             shortWindow: null,
             weeklyWindow: null,
+            activeJobs,
+            runningJobCount: activeJobs.length,
+            waitingJobCount: waitingCount,
             modelGroups: [],
             credits: {
                 visible: false,
@@ -262,6 +381,20 @@ export function buildViewModel(rawState, options = {}) {
         topBarDot = 'danger';
     }
 
+    if (showJobsInTopBar && activeJobs.length > 0) {
+        const basePct = primaryShort?.pct ?? primaryWeekly?.pct;
+        const jobTag = waitingCount > 0
+            ? `${waitingCount} waiting`
+            : `${activeJobs.length} running`;
+        if (basePct !== null && basePct !== undefined && !isWorkspace && !isByok)
+            topBarText = `${basePct}% · ${jobTag}`;
+        else
+            topBarText = `${topBarText} · ${jobTag}`;
+
+        if (waitingCount > 0 && topBarDot !== 'danger')
+            topBarDot = 'warn';
+    }
+
     // Alert banner logic
     let alert = null;
     if (rawState.status === 'error' && rawState.error) {
@@ -326,6 +459,9 @@ export function buildViewModel(rawState, options = {}) {
         topBarDot,
         shortWindow: primaryShort,
         weeklyWindow: primaryWeekly,
+        activeJobs,
+        runningJobCount: activeJobs.length,
+        waitingJobCount: waitingCount,
         workspaceNote: rawState.workspace_note || (plan.is_payg
             ? 'Workspace Pay-As-You-Go · Usage billed per token via organization AI credits.'
             : 'Gemini Teams Quota · Per-seat baseline shared across Gemini for business & Antigravity.'),
@@ -524,4 +660,107 @@ export function getDemoState(scenario = 'pro', nowMs = Date.now()) {
         ],
         credits: {balance: 142, overages_enabled: true},
     };
+}
+
+/**
+ * Simulated running jobs across environments for Demo Mode preview.
+ * @param {'pro'|'low'|'ultra'|'team'} scenario
+ * @param {number} nowMs
+ * @returns {Array<object>}
+ */
+export function getDemoJobs(scenario = 'pro', nowMs = Date.now()) {
+    const isoAgo = sec => new Date(nowMs - sec * 1000).toISOString();
+
+    if (scenario === 'low') {
+        return [
+            {
+                id: 'demo-cli-1',
+                environment: 'cli',
+                environment_label: 'CLI',
+                title: 'antigravity-quota-gnome',
+                status: 'waiting',
+                phase: 'Waiting for approval',
+                current_step: 'Waiting for permission to run git push',
+                step_progress: {completed: 4, total: 5, in_progress: 1},
+                started_at: isoAgo(4 * 60 + 12),
+                updated_at: isoAgo(5),
+            },
+        ];
+    }
+
+    if (scenario === 'ultra') {
+        return [
+            {
+                id: 'demo-remote-1',
+                environment: 'remote',
+                environment_label: 'Remote',
+                title: 'kbsp_studio — Migrate API routes',
+                status: 'running',
+                phase: 'Running tool',
+                current_step: 'Running integration test suite',
+                step_progress: {completed: 4, total: 6, in_progress: 1},
+                active_subagents: 2,
+                started_at: isoAgo(7 * 60 + 20),
+                updated_at: isoAgo(2),
+            },
+            {
+                id: 'demo-ide-1',
+                environment: 'ide',
+                environment_label: 'IDE',
+                title: 'kev-bot.me — Refresh landing UI',
+                status: 'running',
+                phase: 'Working',
+                current_step: 'Updating responsive grid layout',
+                step_progress: {completed: 2, total: 4, in_progress: 1},
+                started_at: isoAgo(2 * 60 + 5),
+                updated_at: isoAgo(4),
+            },
+        ];
+    }
+
+    if (scenario === 'team') {
+        return [
+            {
+                id: 'demo-app-team',
+                environment: 'app',
+                environment_label: 'App',
+                title: 'payments-service — Audit webhook retries',
+                status: 'running',
+                phase: 'Working',
+                current_step: 'Verifying idempotency keys across handlers',
+                step_progress: {completed: 3, total: 5, in_progress: 1},
+                active_subagents: 1,
+                started_at: isoAgo(5 * 60 + 40),
+                updated_at: isoAgo(3),
+            },
+        ];
+    }
+
+    return [
+        {
+            id: 'demo-app-1',
+            environment: 'app',
+            environment_label: 'App',
+            title: 'antigravity-quota-gnome',
+            status: 'running',
+            phase: 'Working',
+            current_step: 'Adding cross-environment live jobs panel',
+            step_progress: {completed: 3, total: 6, in_progress: 1},
+            started_at: isoAgo(3 * 60 + 18),
+            updated_at: isoAgo(2),
+        },
+        {
+            id: 'demo-cli-2',
+            environment: 'cli',
+            environment_label: 'CLI',
+            title: 'kbsp_studio',
+            status: 'running',
+            phase: 'Running tool',
+            current_step: 'Running unit tests (npm test)',
+            step_progress: {completed: 2, total: 4, in_progress: 1},
+            active_subagents: 1,
+            started_at: isoAgo(1 * 60 + 45),
+            updated_at: isoAgo(6),
+        },
+    ];
 }

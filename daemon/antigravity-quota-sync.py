@@ -525,8 +525,174 @@ def fetch_agy_usage(agy_bin: str, timeout_sec: int = 20) -> tuple[Any | None, st
     return None, None, combined[:240]
 
 
+def _tail_jsonl_lines(path: Path, max_bytes: int = 65536) -> list[dict[str, Any]]:
+    """Read the last `max_bytes` of a JSONL file and parse valid JSON objects."""
+    try:
+        size = path.stat().st_size
+        with path.open("rb") as fh:
+            if size > max_bytes:
+                fh.seek(size - max_bytes)
+                fh.readline()  # discard partial first line
+            raw = fh.read().decode("utf-8", errors="ignore")
+    except OSError:
+        return []
+
+    records: list[dict[str, Any]] = []
+    for line in raw.splitlines():
+        line = line.strip()
+        if not line.startswith("{"):
+            continue
+        try:
+            obj = json.loads(line)
+            if isinstance(obj, dict):
+                records.append(obj)
+        except json.JSONDecodeError:
+            continue
+    return records
+
+
+def _env_from_gemini_dir(dir_name: str) -> tuple[str, str]:
+    low = dir_name.lower()
+    if "cli" in low:
+        return "cli", "CLI"
+    if "ide" in low:
+        return "ide", "IDE"
+    if "jetski" in low or "remote" in low:
+        return "remote", "Remote"
+    return "app", "App"
+
+
+def _extract_step_from_transcript(records: list[dict[str, Any]]) -> tuple[str, list[dict[str, str]], dict[str, int] | None, str]:
+    """Infer latest step title, checklist, progress, and status from transcript tail."""
+    steps: list[dict[str, str]] = []
+    focus = ""
+    last_action = ""
+    last_role = ""
+
+    for rec in records:
+        role = str(rec.get("role") or rec.get("type") or "").lower()
+        if role:
+            last_role = role
+
+        # Scan nested tool calls in common transcript shapes
+        calls: list[dict[str, Any]] = []
+        for key in ("tool_calls", "toolCalls", "calls"):
+            val = rec.get(key)
+            if isinstance(val, list):
+                calls.extend(c for c in val if isinstance(c, dict))
+        if isinstance(rec.get("toolCall"), dict):
+            calls.append(rec["toolCall"])
+        if rec.get("name") and isinstance(rec.get("args"), dict):
+            calls.append(rec)
+
+        for call in calls:
+            name = str(call.get("name") or call.get("toolName") or "").lower()
+            args = call.get("args") if isinstance(call.get("args"), dict) else {}
+            if name == "update_steps" and isinstance(args.get("steps"), list):
+                steps = [
+                    {
+                        "title": str(s.get("title") or "").strip(),
+                        "status": str(s.get("status") or "pending").strip().lower(),
+                    }
+                    for s in args["steps"]
+                    if isinstance(s, dict) and s.get("title")
+                ]
+            elif name == "update_focus" and isinstance(args.get("focus"), str) and args["focus"].strip():
+                focus = args["focus"].strip()
+            else:
+                act = args.get("toolAction") or args.get("toolSummary")
+                if isinstance(act, str) and act.strip():
+                    last_action = act.strip()
+
+    step_progress: dict[str, int] | None = None
+    active_step = ""
+    if steps:
+        done = sum(1 for s in steps if s.get("status") == "done")
+        in_prog = [s for s in steps if s.get("status") == "in_progress"]
+        step_progress = {"completed": done, "total": len(steps), "in_progress": len(in_prog)}
+        if in_prog:
+            active_step = in_prog[0]["title"]
+        elif done == len(steps):
+            return "Finished", steps, step_progress, "completed"
+
+    current = last_action or active_step or focus or "Working…"
+    status = "completed" if last_role in ("final", "turn_end", "stop") else "running"
+    return current, steps, step_progress, status
+
+
+def scan_local_transcripts(
+    jobs_dir: Path,
+    gemini_root: Path | None = None,
+    active_window_sec: int = 180,
+    ref: dt.datetime | None = None,
+) -> list[dict[str, Any]]:
+    """Passively discover recently-active Antigravity jobs across all ~/.gemini/* environments."""
+    root = gemini_root or (Path.home() / ".gemini")
+    if not root.is_dir():
+        return []
+
+    ref_dt = ref or now_utc()
+    ref_ts = ref_dt.timestamp()
+    discovered: list[dict[str, Any]] = []
+
+    for env_dir in root.iterdir():
+        brain_dir = env_dir / "brain"
+        if not brain_dir.is_dir():
+            continue
+        env_id, env_label = _env_from_gemini_dir(env_dir.name)
+        for transcript in brain_dir.glob("**/.system_generated/logs/transcript.jsonl"):
+            try:
+                mtime = transcript.stat().st_mtime
+            except OSError:
+                continue
+            if (ref_ts - mtime) > active_window_sec:
+                continue
+
+            # Conversation ID is the directory immediately above `.system_generated`
+            conv_id = transcript.parent.parent.parent.name
+            safe_name = re.sub(r"[^a-zA-Z0-9._-]+", "_", conv_id).strip("._")[:96] or "transcript"
+            job_path = jobs_dir / f"{safe_name}.json"
+
+            # Don't clobber fresher hook/statusline snapshots
+            existing = read_json_file(job_path)
+            if existing.get("source") in ("hook", "statusline"):
+                try:
+                    existing_ts = dt.datetime.fromisoformat(
+                        str(existing.get("updated_at") or "").replace("Z", "+00:00")
+                    ).timestamp()
+                    if existing_ts >= mtime:
+                        continue
+                except ValueError:
+                    pass
+
+            records = _tail_jsonl_lines(transcript)
+            current_step, steps, step_progress, status = _extract_step_from_transcript(records)
+            record = {
+                "schema_version": 1,
+                "id": conv_id,
+                "environment": env_id,
+                "environment_label": env_label,
+                "title": existing.get("title") or f"{env_label} session ({conv_id[:8]})",
+                "workspace": existing.get("workspace") or "",
+                "model": existing.get("model") or "",
+                "status": status,
+                "phase": "Working" if status == "running" else "Completed",
+                "current_step": current_step,
+                "steps": steps,
+                "step_progress": step_progress,
+                "active_subagents": existing.get("active_subagents") or 0,
+                "started_at": existing.get("started_at") or iso_utc(dt.datetime.fromtimestamp(mtime, dt.timezone.utc)),
+                "updated_at": iso_utc(dt.datetime.fromtimestamp(mtime, dt.timezone.utc)),
+                "source": "transcript",
+            }
+            atomic_write_json(job_path, record)
+            discovered.append(record)
+
+    return discovered
+
+
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="Sync Antigravity quota for Ubuntu GNOME widget.")
+    parser = argparse.ArgumentParser(description="Sync Antigravity quota and active jobs for Ubuntu GNOME widget.")
     parser.add_argument("--state-file", type=Path, default=None, help="Override state.json output path.")
     parser.add_argument(
         "--set-overage",
@@ -534,13 +700,21 @@ def main(argv: list[str] | None = None) -> int:
         default=None,
         help="Update useG1Credits in ~/.gemini/antigravity-cli/settings.json and refresh state.",
     )
+    parser.add_argument("--scan-jobs-only", action="store_true", help="Only scan local transcripts for active jobs.")
     parser.add_argument("--print-path", action="store_true", help="Print state.json path and exit.")
     parser.add_argument("--quiet", action="store_true", help="Suppress stdout summary.")
     args = parser.parse_args(argv)
 
     state_path = args.state_file or get_state_path()
+    jobs_dir = state_path.parent / "jobs"
     if args.print_path:
         print(state_path)
+        return 0
+
+    if args.scan_jobs_only:
+        found = scan_local_transcripts(jobs_dir)
+        if not args.quiet:
+            print(f"Scanned local transcripts -> {len(found)} active job(s) in {jobs_dir}")
         return 0
 
     if args.set_overage is not None:
@@ -548,6 +722,12 @@ def main(argv: list[str] | None = None) -> int:
 
     cli_settings = read_cli_settings()
     prev_state = read_json_file(state_path)
+
+    # Passively discover any local jobs across ~/.gemini/* environments
+    try:
+        scan_local_transcripts(jobs_dir)
+    except Exception:
+        pass
 
     agy_bin = find_agy_binary()
     if not agy_bin:

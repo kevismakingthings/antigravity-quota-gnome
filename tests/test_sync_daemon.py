@@ -22,6 +22,7 @@ def load_module(name: str, path: Path):
 
 sync = load_module("antigravity_quota_sync", ROOT / "daemon" / "antigravity-quota-sync.py")
 bridge = load_module("antigravity_statusline_bridge", ROOT / "daemon" / "antigravity-statusline-bridge.py")
+hook = load_module("antigravity_job_hook", ROOT / "daemon" / "antigravity-job-hook.py")
 
 
 class SyncDaemonTests(unittest.TestCase):
@@ -161,22 +162,156 @@ class SyncDaemonTests(unittest.TestCase):
             saved2 = json.loads(settings_file.read_text(encoding="utf-8"))
             self.assertFalse(saved2["useG1Credits"])
 
-    def test_statusline_bridge_writes_atomic_state(self) -> None:
+    def test_statusline_bridge_writes_quota_and_remote_cli_job(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             state_file = Path(tmp) / "state.json"
+            jobs_dir = Path(tmp) / "jobs"
             payload = {
                 "subscription_tier": "Google AI Pro",
                 "email": "bridge@gmail.com",
+                "agent_state": "working",
+                "remote": True,
+                "project_name": "kbsp_studio",
+                "conversation_id": "remote-conv-123",
+                "subagents": [{"name": "research", "role": "Codebase Researcher", "status": "running"}],
                 "quota": {
                     "gemini_5h": {"remaining_fraction": 0.48, "reset_in_seconds": 3600}
                 },
             }
-            out = bridge.process_stdin_payload(json.dumps(payload), state_path=state_file)
+            out = bridge.process_stdin_payload(json.dumps(payload), state_path=state_file, jobs_dir=jobs_dir)
             self.assertIsNotNone(out)
             self.assertTrue(state_file.is_file())
             disk = json.loads(state_file.read_text(encoding="utf-8"))
             self.assertEqual(disk["source"], "statusline")
             self.assertEqual(disk["buckets"][0]["remaining_percent"], 48)
+
+            job_file = jobs_dir / "remote-conv-123.json"
+            self.assertTrue(job_file.is_file())
+            job = json.loads(job_file.read_text(encoding="utf-8"))
+            self.assertEqual(job["environment"], "remote")
+            self.assertEqual(job["environment_label"], "Remote CLI")
+            self.assertEqual(job["status"], "running")
+            self.assertEqual(job["active_subagents"], 1)
+
+    def test_global_hook_tracks_steps_subagents_and_stop(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            jobs_dir = Path(tmp) / "jobs"
+            base = {
+                "conversationId": "conv-root-1",
+                "rootConversationId": "conv-root-1",
+                "transcriptPath": "/home/alex/.gemini/antigravity/brain/conv-root-1/.system_generated/logs/transcript.jsonl",
+                "cwd": "/home/alex/projects/kbsp_studio",
+                "modelName": "gemini-4-neon",
+                "lastUserInput": "Add OAuth login flow",
+            }
+
+            # 1. update_steps
+            rec1 = hook.process_hook_event(
+                {
+                    **base,
+                    "hookEventName": "PreToolUse",
+                    "stepIndex": 2,
+                    "toolCall": {
+                        "name": "update_steps",
+                        "args": {
+                            "steps": [
+                                {"title": "Inspect auth middleware", "status": "done"},
+                                {"title": "Implement OAuth callback", "status": "in_progress"},
+                                {"title": "Run integration tests", "status": "pending"},
+                            ]
+                        },
+                    },
+                },
+                jobs_dir=jobs_dir,
+                ref=self.ref,
+            )
+            self.assertEqual(rec1["environment"], "app")
+            self.assertEqual(rec1["current_step"], "Implement OAuth callback")
+            self.assertEqual(rec1["step_progress"]["completed"], 1)
+            self.assertEqual(rec1["step_progress"]["total"], 3)
+
+            # 2. Subagent rolls up into root job without overwriting main step
+            rec2 = hook.process_hook_event(
+                {
+                    **base,
+                    "conversationId": "subagent-99",
+                    "rootConversationId": "conv-root-1",
+                    "hookEventName": "PreToolUse",
+                    "toolCall": {"name": "read_file", "args": {"Path": "/tmp/foo.ts"}},
+                },
+                jobs_dir=jobs_dir,
+                ref=self.ref,
+            )
+            self.assertEqual(rec2["active_subagents"], 1)
+            self.assertEqual(rec2["current_step"], "Implement OAuth callback")
+
+            # 3. ask_question marks job waiting
+            rec3 = hook.process_hook_event(
+                {
+                    **base,
+                    "hookEventName": "PreToolUse",
+                    "toolCall": {"name": "ask_question", "args": {}},
+                },
+                jobs_dir=jobs_dir,
+                ref=self.ref,
+            )
+            self.assertEqual(rec3["status"], "waiting")
+
+            # 4. Stop marks job completed
+            rec4 = hook.process_hook_event(
+                {**base, "hookEventName": "Stop"},
+                jobs_dir=jobs_dir,
+                ref=self.ref,
+            )
+            self.assertEqual(rec4["status"], "completed")
+            self.assertEqual(rec4["active_subagents"], 0)
+
+    def test_environment_detection_across_surfaces(self) -> None:
+        cases = [
+            ("/home/u/.gemini/antigravity/brain/x/.system_generated/logs/transcript.jsonl", "app", "App"),
+            ("/home/u/.gemini/antigravity-cli/brain/x/.system_generated/logs/transcript.jsonl", "cli", "CLI"),
+            ("/home/u/.gemini/antigravity-ide/brain/x/.system_generated/logs/transcript.jsonl", "ide", "IDE"),
+            ("/home/u/.gemini/jetski/brain/v1/x/.system_generated/logs/transcript.jsonl", "remote", "Remote"),
+        ]
+        for path, exp_env, exp_label in cases:
+            env, label = hook.detect_environment({"transcriptPath": path})
+            self.assertEqual(env, exp_env)
+            self.assertEqual(label, exp_label)
+
+    def test_passive_transcript_scanner_discovers_recent_jobs(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            gemini_root = Path(tmp) / ".gemini"
+            jobs_dir = Path(tmp) / "jobs"
+            tpath = gemini_root / "antigravity-ide" / "brain" / "ide-conv-42" / ".system_generated" / "logs" / "transcript.jsonl"
+            tpath.parent.mkdir(parents=True, exist_ok=True)
+            lines = [
+                json.dumps({
+                    "role": "assistant",
+                    "toolCalls": [{
+                        "name": "update_steps",
+                        "args": {
+                            "steps": [
+                                {"title": "Parse schema", "status": "done"},
+                                {"title": "Build UI widgets", "status": "in_progress"},
+                            ]
+                        },
+                    }],
+                }),
+                json.dumps({
+                    "role": "assistant",
+                    "toolCall": {
+                        "name": "run_command",
+                        "args": {"toolAction": "Running unit tests"},
+                    },
+                }),
+            ]
+            tpath.write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+            found = sync.scan_local_transcripts(jobs_dir, gemini_root=gemini_root)
+            self.assertEqual(len(found), 1)
+            self.assertEqual(found[0]["environment"], "ide")
+            self.assertEqual(found[0]["current_step"], "Running unit tests")
+            self.assertEqual(found[0]["step_progress"]["total"], 2)
 
 
 if __name__ == "__main__":

@@ -141,6 +141,27 @@ export default class AntigravityQuotaPreferences extends ExtensionPreferences {
             icon_name: 'preferences-system-notifications-symbolic',
         });
 
+        const jobsGroup = new Adw.PreferencesGroup({
+            title: 'Active Jobs (All Environments)',
+            description: 'Live tracking across Antigravity App, CLI, IDE, Remote CLI, and ACP IDE extensions.',
+        });
+        addSwitchSetting(
+            jobsGroup, settings, 'show-running-jobs',
+            'Show Running Jobs & Current Step',
+            'Display active jobs, environment badges, and live step progress inside the widget and popover'
+        );
+        addSwitchSetting(
+            jobsGroup, settings, 'show-jobs-in-topbar',
+            'Show Active Job Count in Top Bar',
+            'Append running or waiting-for-approval job counts to the GNOME top-bar pill'
+        );
+        addSwitchSetting(
+            jobsGroup, settings, 'notify-job-complete',
+            'Notify on Job Completion / Input Needed',
+            'Send a native Ubuntu notification when a running job finishes or pauses for approval'
+        );
+        alertsPage.add(jobsGroup);
+
         const notifyGroup = new Adw.PreferencesGroup({
             title: 'Quota Alerts',
             description: 'Native Ubuntu notifications when limits get low or reset back to 100%.',

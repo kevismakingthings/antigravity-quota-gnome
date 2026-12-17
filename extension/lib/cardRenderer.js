@@ -15,6 +15,7 @@ const COLORS = {
         primary: [0.541, 0.706, 0.973, 1.0],  // #8AB4F8 (Google Blue 200)
         partner: [0.773, 0.541, 0.976, 1.0],  // #C58AF9 (Google Purple 200)
         good: [0.506, 0.788, 0.584, 1.0],     // #81C995 (Google Green 200)
+        teal: [0.302, 0.816, 0.882, 1.0],     // #4DD0E1 (Material Cyan 300)
         warn: [0.992, 0.839, 0.388, 1.0],     // #FDD663 (Google Yellow 200)
         danger: [0.949, 0.545, 0.510, 1.0],   // #F28B82 (Google Red 200)
         track: [0.216, 0.235, 0.286, 1.0],    // #373C49
@@ -23,6 +24,7 @@ const COLORS = {
         primary: [0.102, 0.451, 0.910, 1.0],  // #1A73E8 (Google Blue 600)
         partner: [0.482, 0.259, 0.965, 1.0],  // #7B42F6 (Google Violet)
         good: [0.094, 0.502, 0.220, 1.0],     // #188038 (Google Green 600)
+        teal: [0.000, 0.475, 0.420, 1.0],     // #00796B (Material Teal 700)
         warn: [0.690, 0.376, 0.000, 1.0],     // #B06000 (Google Amber 800)
         danger: [0.773, 0.133, 0.122, 1.0],   // #C5221F (Google Red 600)
         track: [0.867, 0.890, 0.918, 1.0],    // #DDE3EA
@@ -143,6 +145,7 @@ export class QuotaCard {
     render(vm, uiState) {
         const isDark = Boolean(uiState.isDark);
         const showDetails = Boolean(uiState.showDetails);
+        const showJobs = uiState.showJobs !== false;
         const isSyncing = Boolean(uiState.isSyncing);
 
         this.actor.style_class = [
@@ -163,15 +166,19 @@ export class QuotaCard {
         // 3. Hero Quota Summary Tonal Card
         this.actor.add_child(this._buildHeroCard(vm, isDark));
 
-        // 4. Collapsible Model Quota Groups
+        // 4. Live Running Jobs (across App, CLI, IDE, Remote, IDE Extensions)
+        if (showJobs && vm.activeJobs && vm.activeJobs.length > 0)
+            this.actor.add_child(this._buildActiveJobs(vm.activeJobs, isDark));
+
+        // 5. Collapsible Model Quota Groups
         if (showDetails && vm.modelGroups && vm.modelGroups.length > 0 && !vm.isByok)
             this.actor.add_child(this._buildModelGroups(vm.modelGroups, isDark));
 
-        // 5. AI Credit Overages Row
+        // 6. AI Credit Overages Row
         if (vm.credits && vm.credits.visible)
             this.actor.add_child(this._buildCreditsRow(vm.credits));
 
-        // 6. Footer Telemetry Row
+        // 7. Footer Telemetry Row
         this.actor.add_child(this._buildFooter(vm, isSyncing));
     }
 
@@ -421,6 +428,117 @@ export class QuotaCard {
         }
 
         return card;
+    }
+
+    _buildActiveJobs(jobs, isDark) {
+        const container = new St.BoxLayout({
+            orientation: Clutter.Orientation.VERTICAL,
+            style_class: 'agq-jobs-section',
+            x_expand: true,
+        });
+
+        const headingRow = new St.BoxLayout({
+            orientation: Clutter.Orientation.HORIZONTAL,
+            style_class: 'agq-section-heading-row',
+            x_expand: true,
+        });
+        headingRow.add_child(makeLabel('Active Jobs', 'agq-section-heading', {x_expand: true}));
+        headingRow.add_child(makeLabel(
+            `${jobs.length} running`,
+            'agq-section-heading',
+            {ellipsize: false}
+        ));
+        container.add_child(headingRow);
+
+        const envGaugeTone = {
+            app: 'primary',
+            cli: 'good',
+            ide: 'partner',
+            acp: 'partner',
+            remote: 'teal',
+        };
+
+        const visible = jobs.slice(0, 4);
+        for (const job of visible) {
+            const tile = new St.BoxLayout({
+                orientation: Clutter.Orientation.VERTICAL,
+                style_class: job.isWaiting
+                    ? 'agq-job-tile agq-job-tile-waiting'
+                    : 'agq-job-tile',
+                x_expand: true,
+            });
+
+            // Row 1: Environment badge + Title + Step count
+            const top = new St.BoxLayout({
+                orientation: Clutter.Orientation.HORIZONTAL,
+                style_class: 'agq-job-header',
+                x_expand: true,
+                y_align: Clutter.ActorAlign.CENTER,
+            });
+            top.add_child(makeLabel(
+                job.envLabel,
+                `agq-env-pill agq-env-${job.envClass}`,
+                {ellipsize: false}
+            ));
+            top.add_child(makeLabel(job.title, 'agq-tile-title', {x_expand: true}));
+            if (job.stepBadge) {
+                top.add_child(makeLabel(
+                    job.stepBadge,
+                    job.isWaiting ? 'agq-mono-strong agq-tone-warn' : 'agq-meta-subtle',
+                    {ellipsize: false}
+                ));
+            }
+            tile.add_child(top);
+
+            // Row 2: Live status dot + Current step description + Elapsed
+            const stepRow = new St.BoxLayout({
+                orientation: Clutter.Orientation.HORIZONTAL,
+                style_class: 'agq-job-step-row',
+                x_expand: true,
+                y_align: Clutter.ActorAlign.CENTER,
+            });
+            const dotClass = job.isWaiting
+                ? 'agq-dot-warn'
+                : (job.envClass === 'cli'
+                    ? 'agq-dot-good'
+                    : (job.envClass === 'remote' ? 'agq-dot-teal' : 'agq-dot-primary'));
+            stepRow.add_child(new St.Bin({
+                style_class: `agq-status-dot ${dotClass}`,
+                width: 7,
+                height: 7,
+                y_align: Clutter.ActorAlign.CENTER,
+            }));
+            stepRow.add_child(makeLabel(job.currentStep, 'agq-job-step-text', {x_expand: true}));
+            if (job.elapsed)
+                stepRow.add_child(makeLabel(job.elapsed, 'agq-meta-subtle', {ellipsize: false}));
+            tile.add_child(stepRow);
+
+            // Optional Row 3: Checklist step progress gauge
+            if (typeof job.stepFraction === 'number') {
+                tile.add_child(createPillGauge({
+                    fraction: job.stepFraction,
+                    tone: job.isWaiting ? 'warn' : (envGaugeTone[job.envClass] || 'primary'),
+                    isDark,
+                    height: 5,
+                }));
+            }
+
+            // Optional Row 4: Subagents / background task info
+            if (job.metaText) {
+                tile.add_child(makeLabel(job.metaText, 'agq-meta-subtle'));
+            }
+
+            container.add_child(tile);
+        }
+
+        if (jobs.length > visible.length) {
+            container.add_child(makeLabel(
+                `+${jobs.length - visible.length} more active job(s)`,
+                'agq-meta-subtle agq-section-heading-row'
+            ));
+        }
+
+        return container;
     }
 
     _buildModelGroups(groups, isDark) {

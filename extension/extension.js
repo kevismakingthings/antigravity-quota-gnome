@@ -20,7 +20,7 @@ import * as PanelMenu from 'resource:///org/gnome/shell/ui/panelMenu.js';
 import * as PopupMenu from 'resource:///org/gnome/shell/ui/popupMenu.js';
 import {Extension} from 'resource:///org/gnome/shell/extensions/extension.js';
 
-import {buildViewModel, getDemoState} from './lib/quotaModel.js';
+import {buildViewModel, getDemoJobs, getDemoState} from './lib/quotaModel.js';
 import {QuotaCard} from './lib/cardRenderer.js';
 
 const AntigravityIndicator = GObject.registerClass(
@@ -107,6 +107,8 @@ export default class AntigravityQuotaExtension extends Extension {
         this._interfaceSettings = new Gio.Settings({schema_id: 'org.gnome.desktop.interface'});
 
         this._rawState = null;
+        this._rawJobs = [];
+        this._previousJobStatus = new Map();
         this._isSyncing = false;
         this._popoverOpen = false;
         this._showDetails = this._settings.get_boolean('expand-models-default');
@@ -122,6 +124,7 @@ export default class AntigravityQuotaExtension extends Extension {
         this._layoutSignalIds = [];
         this._tickTimerId = null;
         this._debounceTimerId = null;
+        this._jobsDebounceTimerId = null;
 
         // Keys that require rebuilding panel/desktop actors vs lightweight re-render
         const surfaceKeys = [
@@ -141,6 +144,9 @@ export default class AntigravityQuotaExtension extends Extension {
             'demo-mode',
             'demo-scenario',
             'enable-notifications',
+            'show-running-jobs',
+            'show-jobs-in-topbar',
+            'notify-job-complete',
         ];
         for (const key of surfaceKeys) {
             this._signalIds.push(this._settings.connect(`changed::${key}`, () => {
@@ -174,6 +180,7 @@ export default class AntigravityQuotaExtension extends Extension {
 
         this._rebuildSurfaces();
         this._setupFileMonitors();
+        this._loadJobsFromDisk(false);
         this._loadStateFromDisk();
         this._startTickTimer();
 
@@ -190,6 +197,10 @@ export default class AntigravityQuotaExtension extends Extension {
         if (this._debounceTimerId) {
             GLib.Source.remove(this._debounceTimerId);
             this._debounceTimerId = null;
+        }
+        if (this._jobsDebounceTimerId) {
+            GLib.Source.remove(this._jobsDebounceTimerId);
+            this._jobsDebounceTimerId = null;
         }
 
         for (const mon of this._fileMonitors) {
@@ -224,6 +235,8 @@ export default class AntigravityQuotaExtension extends Extension {
         this._settings = null;
         this._interfaceSettings = null;
         this._rawState = null;
+        this._rawJobs = [];
+        this._previousJobStatus.clear();
         this._notifiedLowKeys.clear();
         this._previousBucketPct.clear();
     }
@@ -366,6 +379,12 @@ export default class AntigravityQuotaExtension extends Extension {
         return paths;
     }
 
+    _getJobsDirs() {
+        return this._getStatePaths().map(p =>
+            GLib.build_filenamev([GLib.path_get_dirname(p), 'jobs'])
+        );
+    }
+
     _setupFileMonitors() {
         for (const path of this._getStatePaths()) {
             try {
@@ -390,6 +409,34 @@ export default class AntigravityQuotaExtension extends Extension {
                 console.warn(`[antigravity-quota] FileMonitor setup skipped for ${path}: ${err}`);
             }
         }
+
+        for (const jobsDir of this._getJobsDirs()) {
+            try {
+                GLib.mkdir_with_parents(jobsDir, 0o700);
+                const dirFile = Gio.File.new_for_path(jobsDir);
+                const monitor = dirFile.monitor_directory(Gio.FileMonitorFlags.NONE, null);
+                monitor.connect('changed', (_mon, file, _other, eventType) => {
+                    if (!file)
+                        return;
+                    const name = file.get_basename() || '';
+                    if (!name.endsWith('.json') || name.startsWith('.'))
+                        return;
+                    if (
+                        eventType === Gio.FileMonitorEvent.CHANGES_DONE_HINT ||
+                        eventType === Gio.FileMonitorEvent.CREATED ||
+                        eventType === Gio.FileMonitorEvent.MOVED_IN ||
+                        eventType === Gio.FileMonitorEvent.CHANGED ||
+                        eventType === Gio.FileMonitorEvent.DELETED ||
+                        eventType === Gio.FileMonitorEvent.MOVED_OUT
+                    ) {
+                        this._scheduleJobsReload();
+                    }
+                });
+                this._fileMonitors.push(monitor);
+            } catch (err) {
+                console.warn(`[antigravity-quota] Jobs FileMonitor skipped for ${jobsDir}: ${err}`);
+            }
+        }
     }
 
     _scheduleDiskReload() {
@@ -401,6 +448,94 @@ export default class AntigravityQuotaExtension extends Extension {
             this._loadStateFromDisk();
             return GLib.SOURCE_REMOVE;
         });
+    }
+
+    _scheduleJobsReload() {
+        if (this._jobsDebounceTimerId)
+            GLib.Source.remove(this._jobsDebounceTimerId);
+
+        this._jobsDebounceTimerId = GLib.timeout_add(GLib.PRIORITY_DEFAULT, 120, () => {
+            this._jobsDebounceTimerId = null;
+            this._loadJobsFromDisk(true);
+            return GLib.SOURCE_REMOVE;
+        });
+    }
+
+    _loadJobsFromDisk(shouldRefresh = true) {
+        const byId = new Map();
+        const decoder = new TextDecoder('utf-8');
+
+        for (const dirPath of this._getJobsDirs()) {
+            const dir = Gio.File.new_for_path(dirPath);
+            if (!dir.query_exists(null))
+                continue;
+            try {
+                const enumerator = dir.enumerate_children(
+                    'standard::name,standard::type',
+                    Gio.FileQueryInfoFlags.NONE,
+                    null
+                );
+                let info;
+                while ((info = enumerator.next_file(null)) !== null) {
+                    const name = info.get_name();
+                    if (!name.endsWith('.json') || name.startsWith('.'))
+                        continue;
+                    const child = dir.get_child(name);
+                    try {
+                        const [ok, bytes] = child.load_contents(null);
+                        if (!ok)
+                            continue;
+                        const parsed = JSON.parse(decoder.decode(bytes));
+                        if (parsed && typeof parsed === 'object' && parsed.id) {
+                            const prev = byId.get(parsed.id);
+                            const prevTs = prev?.updated_at ? Date.parse(prev.updated_at) : 0;
+                            const curTs = parsed.updated_at ? Date.parse(parsed.updated_at) : 0;
+                            if (!prev || curTs >= prevTs)
+                                byId.set(parsed.id, parsed);
+                        }
+                    } catch (_e) {
+                        // Ignore partially-written or corrupt individual job files
+                    }
+                }
+                enumerator.close(null);
+            } catch (err) {
+                console.warn(`[antigravity-quota] Could not enumerate ${dirPath}: ${err}`);
+            }
+        }
+
+        const jobs = Array.from(byId.values());
+        this._rawJobs = jobs;
+        this._checkJobNotifications(jobs);
+        if (shouldRefresh)
+            this._refreshUI();
+    }
+
+    _checkJobNotifications(jobs) {
+        if (!this._settings?.get_boolean('notify-job-complete'))
+            return;
+        if (this._settings.get_boolean('demo-mode'))
+            return;
+
+        for (const job of jobs) {
+            if (!job?.id)
+                continue;
+            const prevStatus = this._previousJobStatus.get(job.id);
+            const curStatus = String(job.status || '').toLowerCase();
+
+            if (prevStatus === 'running' && curStatus === 'completed') {
+                Main.notify(
+                    `Antigravity (${job.environment_label || 'Job'}) Completed`,
+                    job.title || 'Job finished'
+                );
+            } else if (prevStatus === 'running' && curStatus === 'waiting') {
+                Main.notify(
+                    `Antigravity (${job.environment_label || 'Job'}) Needs Input`,
+                    `${job.title || 'Job'}: ${job.current_step || 'Waiting for approval'}`
+                );
+            }
+
+            this._previousJobStatus.set(job.id, curStatus);
+        }
     }
 
     _loadStateFromDisk() {
@@ -563,24 +698,34 @@ export default class AntigravityQuotaExtension extends Extension {
         if (!this._settings)
             return;
 
+        const nowMs = Date.now();
         const demoMode = this._settings.get_boolean('demo-mode');
         let activeState = this._rawState;
+        let activeJobs = this._rawJobs;
+
         if (demoMode) {
             const scenario = this._settings.get_string('demo-scenario') || 'pro';
-            activeState = getDemoState(scenario, Date.now());
+            activeState = getDemoState(scenario, nowMs);
+            activeJobs = getDemoJobs(scenario, nowMs);
             if (typeof this._demoOverageOverride === 'boolean' && activeState.credits)
                 activeState.credits.overages_enabled = this._demoOverageOverride;
         }
 
+        const showJobs = this._settings.get_boolean('show-running-jobs');
+        const showJobsInTopBar = showJobs && this._settings.get_boolean('show-jobs-in-topbar');
+
         const vm = buildViewModel(activeState, {
-            nowMs: Date.now(),
+            nowMs,
             warnThreshold: this._settings.get_int('warn-threshold'),
             includeSeconds: this._popoverOpen,
+            jobs: showJobs ? activeJobs : [],
+            showJobsInTopBar,
         });
 
         const uiState = {
             isDark: this._resolveIsDark(),
             showDetails: this._showDetails,
+            showJobs,
             isSyncing: this._isSyncing,
         };
 

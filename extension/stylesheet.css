@@ -438,3 +438,103 @@
 .agq-light .agq-link-btn:hover {
   background-color: rgba(26, 115, 232, 0.10);
 }
+
+/* ── Active Jobs (Cross-Environment) ────────────────────────────────────── */
+.agq-jobs-section {
+  spacing: 7px;
+}
+
+.agq-job-tile {
+  border-radius: 16px;
+  padding: 10px 13px;
+  spacing: 6px;
+}
+.agq-dark .agq-job-tile {
+  background-color: #262932;
+  border: 1px solid rgba(138, 180, 248, 0.16);
+}
+.agq-light .agq-job-tile {
+  background-color: #f1f5fb;
+  border: 1px solid rgba(26, 115, 232, 0.14);
+}
+
+.agq-dark .agq-job-tile-waiting {
+  border: 1px solid rgba(253, 214, 99, 0.36);
+}
+.agq-light .agq-job-tile-waiting {
+  border: 1px solid rgba(176, 96, 0, 0.30);
+}
+
+.agq-job-header {
+  spacing: 6px;
+}
+
+.agq-job-step-row {
+  spacing: 7px;
+}
+
+.agq-job-step-text {
+  font-size: 12px;
+}
+.agq-dark .agq-job-step-text {
+  color: #d7dde8;
+}
+.agq-light .agq-job-step-text {
+  color: #2c313a;
+}
+
+.agq-job-meta-row {
+  spacing: 8px;
+}
+
+.agq-env-pill {
+  font-size: 10px;
+  font-weight: 700;
+  padding: 2px 7px;
+  border-radius: 99px;
+}
+
+/* App (Google Blue) */
+.agq-dark .agq-env-app {
+  background-color: rgba(138, 180, 248, 0.18);
+  color: #aecbfa;
+}
+.agq-light .agq-env-app {
+  background-color: #d3e3fd;
+  color: #0b57d0;
+}
+
+/* CLI (Emerald) */
+.agq-dark .agq-env-cli {
+  background-color: rgba(129, 201, 149, 0.18);
+  color: #81c995;
+}
+.agq-light .agq-env-cli {
+  background-color: #e6f4ea;
+  color: #137333;
+}
+
+/* IDE & IDE Ext (Violet) */
+.agq-dark .agq-env-ide,
+.agq-dark .agq-env-acp {
+  background-color: rgba(197, 138, 249, 0.18);
+  color: #d7aefb;
+}
+.agq-light .agq-env-ide,
+.agq-light .agq-env-acp {
+  background-color: #f3e8fd;
+  color: #6a1b9a;
+}
+
+/* Remote (Teal) */
+.agq-dark .agq-env-remote {
+  background-color: rgba(77, 208, 225, 0.18);
+  color: #80deea;
+}
+.agq-light .agq-env-remote {
+  background-color: #e0f7fa;
+  color: #00695c;
+}
+
+.agq-dot-teal { background-color: #4dd0e1; }
+

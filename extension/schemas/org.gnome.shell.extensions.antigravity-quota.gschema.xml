@@ -84,6 +84,24 @@
       <description>Notify when a quota bucket drops below the warning threshold or refreshes after a reset.</description>
     </key>
 
+    <key name="show-running-jobs" type="b">
+      <default>true</default>
+      <summary>Show running jobs and current step</summary>
+      <description>Display active Antigravity jobs from App, CLI, IDE, Remote, and IDE extensions along with each job's live step.</description>
+    </key>
+
+    <key name="show-jobs-in-topbar" type="b">
+      <default>true</default>
+      <summary>Show running job count in top bar</summary>
+      <description>Display active running/waiting job count in the GNOME top-bar indicator pill.</description>
+    </key>
+
+    <key name="notify-job-complete" type="b">
+      <default>false</default>
+      <summary>Notify when a job finishes or needs input</summary>
+      <description>Send a native Ubuntu notification when a tracked running job completes or pauses waiting for approval.</description>
+    </key>
+
     <key name="demo-mode" type="b">
       <default>false</default>
       <summary>Enable Demo / Preview Mode</summary>
