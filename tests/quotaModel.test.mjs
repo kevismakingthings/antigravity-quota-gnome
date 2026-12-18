@@ -198,8 +198,12 @@ test('buildViewModel preserves Claude weekly and credit-amount buckets alongside
     const vm = buildViewModel(raw, {nowMs: NOW_MS});
     assert.equal(vm.modelGroups.length, 3);
     assert.equal(vm.modelGroups[0].name, 'Gemini 4');
-    assert.match(vm.modelGroups[0].models, /Weekly: 39%/);
+    assert.equal(vm.modelGroups[0].windowTag, '5-hour');
+    assert.equal(vm.modelGroups[0].statusLabel, '82%');
+    assert.ok(vm.modelGroups[0].secondaryWindow);
+    assert.equal(vm.modelGroups[0].secondaryWindow.statusLabel, '39%');
     assert.equal(vm.modelGroups[1].name, 'Claude & GPT');
+    assert.equal(vm.modelGroups[1].windowTag, 'Weekly');
     assert.equal(vm.modelGroups[1].statusLabel, '64%');
     assert.equal(vm.modelGroups[2].name, 'Claude Credits');
     assert.equal(vm.modelGroups[2].statusLabel, '120 credits');

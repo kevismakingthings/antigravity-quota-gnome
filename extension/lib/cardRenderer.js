@@ -589,8 +589,11 @@ export class QuotaCard {
                 style_class: 'agq-tile-right',
                 x_align: Clutter.ActorAlign.END,
             });
+            const primaryRightTop = group.windowTag && group.windowTag !== 'Shared'
+                ? `${group.windowTag} · ${group.statusLabel}`
+                : group.statusLabel;
             right.add_child(makeLabel(
-                group.statusLabel,
+                primaryRightTop,
                 `agq-mono-strong agq-tone-${tone}`,
                 {ellipsize: false, x_align: Clutter.ActorAlign.END}
             ));
@@ -608,6 +611,40 @@ export class QuotaCard {
                 isDark,
                 height: 6,
             }));
+
+            if (group.secondaryWindow) {
+                const sec = group.secondaryWindow;
+                const secTone = sec.severity === 'danger'
+                    ? 'danger'
+                    : (sec.severity === 'warn' ? 'warn' : 'good');
+                const secRow = new St.BoxLayout({
+                    orientation: Clutter.Orientation.HORIZONTAL,
+                    style_class: 'agq-meta-row',
+                    x_expand: true,
+                });
+                secRow.add_child(makeLabel(
+                    `${sec.label} limit`,
+                    'agq-meta-subtle',
+                    {x_expand: true}
+                ));
+                const secRight = sec.resetShort && sec.resetShort !== '—'
+                    ? `${sec.statusLabel} · ${sec.resetShort}`
+                    : sec.statusLabel;
+                secRow.add_child(makeLabel(
+                    secRight,
+                    `agq-meta-strong agq-tone-${secTone}`,
+                    {ellipsize: false}
+                ));
+                tile.add_child(secRow);
+                if (typeof sec.pct === 'number') {
+                    tile.add_child(createPillGauge({
+                        fraction: sec.pct / 100,
+                        tone: secTone,
+                        isDark,
+                        height: 4,
+                    }));
+                }
+            }
 
             container.add_child(tile);
         }

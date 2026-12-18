@@ -981,6 +981,114 @@ def fetch_agy_credits(agy_bin: str, timeout_sec: int = 8) -> int | float | None:
     return None
 
 
+def parse_conversations_list_output(text: str) -> list[dict[str, str]]:
+    """Parse `agy conversations list` rows into [{id, status, title}]."""
+    rows: list[dict[str, str]] = []
+    for raw_line in text.splitlines():
+        clean = re.sub(r"\x1b\[[0-9;]*m", "", raw_line).strip()
+        if not clean:
+            continue
+        low = clean.lower()
+        if low.startswith("id ") or low.startswith("id\t") or re.fullmatch(r"[\s\-=─]+", clean):
+            continue
+        # Match UUID or conversation ID followed by columns containing `active` or `idle`
+        m = re.match(
+            r"^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}|[a-zA-Z0-9_-]{8,64})\s+(.+)$",
+            clean,
+        )
+        if not m:
+            continue
+        conv_id = m.group(1)
+        rest = m.group(2)
+        status_m = re.search(r"\b(active|running|idle)\b", rest, re.IGNORECASE)
+        if not status_m:
+            continue
+        status = status_m.group(1).lower()
+        title = rest[status_m.end() :].strip(" |-\t")
+        rows.append({
+            "id": conv_id,
+            "status": "running" if status in ("active", "running") else "idle",
+            "title": title or f"Session ({conv_id[:8]})",
+        })
+    return rows
+
+
+def scan_active_conversations(
+    agy_bin: str | None,
+    jobs_dir: Path,
+    ref: dt.datetime | None = None,
+    timeout_sec: int = 8,
+) -> list[dict[str, Any]]:
+    """Query strictly read-only `agy conversations list` to discover active App/CLI sessions."""
+    if not agy_bin:
+        return []
+    try:
+        proc = subprocess.run(
+            [agy_bin, "conversations", "list"],
+            capture_output=True,
+            text=True,
+            timeout=timeout_sec,
+            check=False,
+        )
+    except (subprocess.TimeoutExpired, OSError):
+        return []
+
+    if proc.returncode != 0 or not (proc.stdout or "").strip():
+        return []
+
+    ref_dt = ref or now_utc()
+    now_iso = iso_utc(ref_dt)
+    rows = parse_conversations_list_output(proc.stdout)
+    active_ids: set[str] = set()
+    discovered: list[dict[str, Any]] = []
+
+    for row in rows:
+        conv_id = row["id"]
+        safe_name = re.sub(r"[^a-zA-Z0-9._-]+", "_", conv_id).strip("._")[:96] or "conv"
+        job_path = jobs_dir / f"{safe_name}.json"
+        existing = read_json_file(job_path)
+
+        if row["status"] == "running":
+            active_ids.add(conv_id)
+            if existing.get("source") in ("hook", "statusline") and existing.get("status") in ("running", "waiting"):
+                # Enrich title if the hook had a generic title, but preserve richer live step
+                if (not existing.get("title") or existing["title"] == "Antigravity Job") and row["title"]:
+                    existing["title"] = row["title"]
+                    existing["updated_at"] = now_iso
+                    atomic_write_json(job_path, existing)
+                discovered.append(existing)
+                continue
+
+            record = {
+                "schema_version": 1,
+                "id": conv_id,
+                "environment": existing.get("environment") or "app",
+                "environment_label": existing.get("environment_label") or "App / CLI",
+                "title": row["title"] if row["title"] != "(untitled)" else (existing.get("title") or f"Session ({conv_id[:8]})"),
+                "workspace": existing.get("workspace") or "",
+                "model": existing.get("model") or "",
+                "status": "running",
+                "phase": existing.get("phase") or "Active",
+                "current_step": existing.get("current_step") or "Active session",
+                "steps": existing.get("steps") or [],
+                "step_progress": existing.get("step_progress"),
+                "active_subagents": existing.get("active_subagents") or 0,
+                "started_at": existing.get("started_at") or now_iso,
+                "updated_at": now_iso,
+                "source": "conversations_list",
+            }
+            atomic_write_json(job_path, record)
+            discovered.append(record)
+        elif existing.get("source") == "conversations_list" and existing.get("status") == "running":
+            existing["status"] = "completed"
+            existing["phase"] = "Completed"
+            existing["current_step"] = "Finished"
+            existing["updated_at"] = now_iso
+            atomic_write_json(job_path, existing)
+
+    return discovered
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Sync Antigravity quota and active jobs for Ubuntu GNOME widget.")
     parser.add_argument("--state-file", type=Path, default=None, help="Override state.json output path.")
@@ -990,7 +1098,7 @@ def main(argv: list[str] | None = None) -> int:
         default=None,
         help="Update useG1Credits in ~/.gemini/antigravity-cli/settings.json and refresh state.",
     )
-    parser.add_argument("--scan-jobs-only", action="store_true", help="Only scan local transcripts for active jobs.")
+    parser.add_argument("--scan-jobs-only", action="store_true", help="Only scan local conversations and transcripts for active jobs.")
     parser.add_argument("--print-path", action="store_true", help="Print state.json path and exit.")
     parser.add_argument("--debug", action="store_true", help="Print raw unwrapped `agy usage` response and parsed JSON.")
     parser.add_argument("--quiet", action="store_true", help="Suppress stdout summary.")
@@ -1002,10 +1110,13 @@ def main(argv: list[str] | None = None) -> int:
         print(state_path)
         return 0
 
+    agy_bin = find_agy_binary()
+
     if args.scan_jobs_only:
-        found = scan_local_transcripts(jobs_dir)
+        found_t = scan_local_transcripts(jobs_dir)
+        found_c = scan_active_conversations(agy_bin, jobs_dir)
         if not args.quiet:
-            print(f"Scanned local transcripts -> {len(found)} active job(s) in {jobs_dir}")
+            print(f"Scanned local jobs -> {len(found_c)} active conversation(s), {len(found_t)} recent transcript(s)")
         return 0
 
     if args.set_overage is not None:
@@ -1014,13 +1125,13 @@ def main(argv: list[str] | None = None) -> int:
     cli_settings = read_cli_settings()
     prev_state = read_json_file(state_path)
 
-    # Passively discover any local jobs across ~/.gemini/* environments
+    # Passively discover any local jobs across ~/.gemini/* environments and `agy conversations list`
     try:
         scan_local_transcripts(jobs_dir)
+        scan_active_conversations(agy_bin, jobs_dir)
     except Exception:
         pass
 
-    agy_bin = find_agy_binary()
     if not agy_bin:
         state = normalize_payload(
             raw_json=None,

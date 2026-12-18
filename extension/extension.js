@@ -257,8 +257,10 @@ export default class AntigravityQuotaExtension extends Extension {
             onPopoverStateChanged: isOpen => {
                 this._popoverOpen = isOpen;
                 this._restartTickTimer();
-                if (isOpen)
+                if (isOpen) {
                     this._refreshUI();
+                    this._triggerJobScanAsync();
+                }
             },
         };
     }
@@ -678,10 +680,45 @@ export default class AntigravityQuotaExtension extends Extension {
         }
     }
 
+    _triggerJobScanAsync() {
+        if (!this._settings || this._settings.get_boolean('demo-mode'))
+            return;
+        if (!this._settings.get_boolean('show-running-jobs'))
+            return;
+        if (this._isScanningJobs)
+            return;
+
+        const now = Date.now();
+        if (this._lastJobScanMs && (now - this._lastJobScanMs) < 15000)
+            return;
+
+        this._isScanningJobs = true;
+        this._lastJobScanMs = now;
+
+        try {
+            const argv = [...this._getSyncCommandPath(), '--scan-jobs-only', '--quiet'];
+            const proc = Gio.Subprocess.new(argv, Gio.SubprocessFlags.NONE);
+            proc.wait_check_async(null, (_p, res) => {
+                try {
+                    proc.wait_check_finish(res);
+                } catch (_err) {
+                    // Best-effort passive scan; ignore transient errors
+                } finally {
+                    this._isScanningJobs = false;
+                    if (this._settings)
+                        this._loadJobsFromDisk(true);
+                }
+            });
+        } catch (_err) {
+            this._isScanningJobs = false;
+        }
+    }
+
     _startTickTimer() {
         const intervalSec = this._popoverOpen ? 5 : 30;
         this._tickTimerId = GLib.timeout_add_seconds(GLib.PRIORITY_DEFAULT, intervalSec, () => {
             this._refreshUI();
+            this._triggerJobScanAsync();
             return GLib.SOURCE_CONTINUE;
         });
     }

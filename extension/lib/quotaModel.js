@@ -403,17 +403,35 @@ export function buildViewModel(rawState, options = {}) {
                 ? 'warn'
                 : 'healthy');
 
+        const windowTag = primaryEntry.window === 'five_hour'
+            ? '5-hour'
+            : (primaryEntry.window === 'weekly'
+                ? 'Weekly'
+                : (primaryEntry.window === 'shared' ? 'Shared' : ''));
+
+        const secondaryWindow = secondaryEntry
+            ? {
+                label: 'Weekly',
+                pct: secondaryEntry.pct,
+                statusLabel: formatBucketValue(secondaryEntry),
+                resetShort: secondaryEntry.countdown,
+                severity: secondaryEntry.severity,
+            }
+            : null;
+
         modelGroups.push({
             id: primaryEntry.id,
             name: primaryEntry.label || 'Model Quota',
             models: subParts.join(' · '),
             category: primaryEntry.category || 'gemini',
+            windowTag,
             pct: primaryEntry.pct,
             statusLabel: formatBucketValue(primaryEntry),
             resetShort: primaryEntry.window === 'shared'
                 ? (primaryEntry.reset_label || 'Shared tier')
                 : primaryEntry.countdown,
             severity: groupSeverity,
+            secondaryWindow,
         });
     }
 

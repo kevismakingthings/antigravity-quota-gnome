@@ -353,6 +353,20 @@ class SyncDaemonTests(unittest.TestCase):
         self.assertEqual(claude_credit_bucket["category"], "partner")
         self.assertEqual(claude_credit_bucket["remaining_amount"], "120 credits")
 
+    def test_parse_conversations_list_output(self) -> None:
+        sample = (
+            "ID                                    SIZE      MODIFIED             STATUS  TITLE\n"
+            "-------------------------------------------------------------------------------------------\n"
+            "3c587aa5-f234-4b1e-9d04-3a1f8c2b9e41  81.3 MB   2026-12-17 23:10:05  active  Build GNOME extension\n"
+            "9a11bb22-1111-2222-3333-444455556666  12.1 MB   2026-12-16 10:00:00  idle    Old chat\n"
+        )
+        rows = sync.parse_conversations_list_output(sample)
+        self.assertEqual(len(rows), 2)
+        self.assertEqual(rows[0]["id"], "3c587aa5-f234-4b1e-9d04-3a1f8c2b9e41")
+        self.assertEqual(rows[0]["status"], "running")
+        self.assertEqual(rows[0]["title"], "Build GNOME extension")
+        self.assertEqual(rows[1]["status"], "idle")
+
 
 if __name__ == "__main__":
     unittest.main()
