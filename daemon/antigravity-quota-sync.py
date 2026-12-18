@@ -239,6 +239,38 @@ def normalize_bucket_entry(
     }
 
 
+def unwrap_cli_envelope(raw: Any) -> tuple[Any, str | None, str | None]:
+    """Unwrap `agy usage --json` / `agy -p "/usage" --output-format json` envelopes.
+
+    Antigravity CLI returns `{"conversation_id": "", "status": "SUCCESS", "response": "..."}`.
+    Returns `(structured_json_or_raw, unwrapped_text, envelope_error)`.
+    """
+    if not isinstance(raw, dict):
+        return raw, None, None
+
+    status = str(raw.get("status") or "").upper()
+    envelope_err = raw.get("error")
+    if status in ("ERROR", "FAILED", "FAILURE"):
+        msg = envelope_err if isinstance(envelope_err, str) else (
+            json.dumps(envelope_err) if envelope_err else str(raw.get("response") or "CLI command failed")
+        )
+        return raw, None, msg[:240]
+
+    for key in ("response", "result", "output", "text", "message", "content"):
+        val = raw.get(key)
+        if isinstance(val, str) and val.strip():
+            stripped = val.strip()
+            if stripped.startswith("{") or stripped.startswith("["):
+                try:
+                    inner = json.loads(stripped)
+                    return inner, stripped, None
+                except json.JSONDecodeError:
+                    pass
+            return raw, val, None
+
+    return raw, None, None
+
+
 def extract_buckets_from_json(raw: Any, ref: dt.datetime) -> list[dict[str, Any]]:
     """Support both map-shaped (statusLine) and list-shaped (agy usage --json) payloads."""
     buckets: list[dict[str, Any]] = []
@@ -263,7 +295,6 @@ def extract_buckets_from_json(raw: Any, ref: dt.datetime) -> list[dict[str, Any]
     for key in ("quotas", "quota", "buckets", "limits", "model_quotas", "modelQuotas"):
         sub = raw.get(key)
         if isinstance(sub, dict):
-            # Nested { buckets: ... } or direct map of bucket_id -> object
             if any(isinstance(v, dict) for v in sub.values()):
                 for bid, entry in sub.items():
                     if isinstance(entry, dict):
@@ -280,55 +311,257 @@ def extract_buckets_from_json(raw: Any, ref: dt.datetime) -> list[dict[str, Any]
 def parse_duration_to_seconds(text: str) -> int | None:
     total = 0
     matched = False
-    for value, unit in re.findall(r"(\d+)\s*([dhms])", text.lower()):
+    for value, unit in re.findall(r"(\d+)\s*(days?|d\b|hours?|hrs?|hr\b|h\b|minutes?|mins?|min\b|m\b|seconds?|secs?|sec\b|s\b)", text.lower()):
         matched = True
         n = int(value)
-        if unit == "d":
+        if unit.startswith("d"):
             total += n * 86400
-        elif unit == "h":
+        elif unit.startswith("h"):
             total += n * 3600
-        elif unit == "m":
+        elif unit.startswith("m"):
             total += n * 60
-        elif unit == "s":
+        elif unit.startswith("s"):
             total += n
     return total if matched else None
 
 
-def parse_usage_text_fallback(text: str, ref: dt.datetime) -> list[dict[str, Any]]:
-    """Best-effort parser when `agy usage` emits plain-text lines instead of JSON."""
-    buckets: list[dict[str, Any]] = []
-    for idx, line in enumerate(text.splitlines()):
-        clean = re.sub(r"\x1b\[[0-9;]*m", "", line).strip()
-        if not clean or clean.startswith(("-", "=", "─", "Model Group")):
-            continue
-        pct_match = re.search(r"(\d{1,3}(?:\.\d+)?)\s*%", clean)
-        if not pct_match:
-            continue
-        pct = max(0.0, min(100.0, float(pct_match.group(1))))
-        label_part = clean[: pct_match.start()].strip(" |:\t·-")
-        if not label_part:
-            label_part = f"Quota {idx + 1}"
-        rest = clean[pct_match.end() :]
-        reset_sec = parse_duration_to_seconds(rest)
-        iso_match = re.search(r"\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}(?::\d{2})?(?:Z|[+-]\d{2}:?\d{2})?", rest)
-        reset_time = parse_iso_timestamp(iso_match.group(0)) if iso_match else None
-        if reset_time is None and reset_sec is not None:
-            reset_time = iso_utc(ref + dt.timedelta(seconds=reset_sec))
+def parse_human_reset_time(text: str, ref: dt.datetime) -> tuple[str | None, int | None]:
+    """Extract ISO timestamp, relative duration, or human date/time from a reset fragment."""
+    # 1. Explicit ISO timestamp
+    iso_match = re.search(
+        r"\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}(?::\d{2})?(?:\.\d+)?(?:Z|[+-]\d{2}:?\d{2})?",
+        text,
+    )
+    if iso_match:
+        iso_str = parse_iso_timestamp(iso_match.group(0))
+        sec = compute_reset_seconds(iso_str, None, ref)
+        return iso_str, sec
 
-        bid = re.sub(r"[^a-z0-9]+", "_", label_part.lower()).strip("_") or f"quota_{idx}"
+    # 2. Relative duration (e.g. "in 4d 23h", "3h 14m", "42m")
+    sec = parse_duration_to_seconds(text)
+    if sec is not None:
+        return iso_utc(ref + dt.timedelta(seconds=sec)), sec
+
+    # 3. Human month-day + time (e.g. "Dec 22, 11:06 PM" or "Tue, Dec 22 23:06")
+    month_match = re.search(
+        r"(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\.?\s+(\d{1,2})(?:,?\s+(\d{4}))?(?:[\s,·at]+(\d{1,2}:\d{2}(?:\s*[AP]M)?))?",
+        text,
+        re.IGNORECASE,
+    )
+    if month_match:
+        mon_abbr = month_match.group(1)[:3].title()
+        day = int(month_match.group(2))
+        year = int(month_match.group(3)) if month_match.group(3) else ref.year
+        time_str = (month_match.group(4) or "00:00").strip().upper()
+        for fmt in ("%b %d %Y %I:%M %p", "%b %d %Y %I:%M%p", "%b %d %Y %H:%M"):
+            try:
+                local_tz = dt.datetime.now().astimezone().tzinfo or dt.timezone.utc
+                parsed = dt.datetime.strptime(f"{mon_abbr} {day} {year} {time_str}", fmt).replace(tzinfo=local_tz)
+                # Handle year rollover (e.g. Dec 30 -> Jan 4)
+                if not month_match.group(3) and (parsed.astimezone(dt.timezone.utc) - ref).total_seconds() < -86400:
+                    parsed = parsed.replace(year=year + 1)
+                iso_str = iso_utc(parsed)
+                return iso_str, compute_reset_seconds(iso_str, None, ref)
+            except ValueError:
+                continue
+
+    return None, None
+
+
+def _clean_group_and_window(raw_label: str, fallback_group: str = "") -> tuple[str, str | None]:
+    """Separate model group name from window hint (5-hour / weekly) cleanly."""
+    text = re.sub(r"[*_`]+", "", raw_label).strip(" |-–—:•·\t")
+    window_hint: str | None = None
+
+    window_patterns = [
+        (r"\b(?:5[\s-]?hours?|five[\s-]?hours?|5h)\b(?:\s*(?:limit|window|quota|cap))?", "5-hour"),
+        (r"\b(?:weekly|7[\s-]?days?|7d)\b(?:\s*(?:limit|window|quota|cap))?", "weekly"),
+        (r"\b(?:daily|24[\s-]?hours?|24h)\b(?:\s*(?:limit|window|quota|cap))?", "daily"),
+    ]
+    cleaned = text
+    for pat, wtype in window_patterns:
+        if re.search(pat, cleaned, re.IGNORECASE):
+            window_hint = wtype
+            cleaned = re.sub(pat, "", cleaned, flags=re.IGNORECASE)
+
+    # Clean leftover empty parens/separators
+    cleaned = re.sub(r"\(\s*\)", "", cleaned)
+    cleaned = re.sub(r"\s{2,}", " ", cleaned).strip(" |-–—:•·,/\t")
+
+    if not cleaned or cleaned.lower() in ("limit", "quota", "window", "baseline", "remaining"):
+        cleaned = fallback_group or (text or "Model Quota")
+
+    return cleaned, window_hint
+
+
+def _is_heading_line(clean: str) -> bool:
+    low = clean.lower()
+    if any(k in low for k in ("model group", "remaining", "resets", "status", "limit type")):
+        if "|" in clean or "\t" in clean or "  " in clean:
+            return False
+    return any(
+        k in low
+        for k in (
+            "gemini",
+            "claude",
+            "anthropic",
+            "gpt",
+            "openai",
+            "partner",
+            "third-party",
+            "third party",
+            "neon",
+            "carbon",
+            "hydrogen",
+        )
+    )
+
+
+def parse_usage_text_rich(text: str, ref: dt.datetime) -> dict[str, Any]:
+    """Parse multi-line `agy usage` / `/usage` text into structured buckets + metadata."""
+    buckets: list[dict[str, Any]] = []
+    plan_name: str | None = None
+    email: str | None = None
+    credit_balance: int | float | None = None
+    current_group = ""
+
+    for idx, raw_line in enumerate(text.splitlines()):
+        clean = re.sub(r"\x1b\[[0-9;]*m", "", raw_line).strip()
+        if not clean:
+            continue
+        # Never treat raw JSON lines or table borders/headers as quota rows
+        if clean.startswith("{") or clean.startswith("["):
+            continue
+        if re.fullmatch(r"[\s|\-=─━┌┐└┘├┤┬┴┼:+]+", clean):
+            continue
+
+        stripped_md = re.sub(r"[*_`]+", "", clean).strip()
+        low = stripped_md.lower()
+
+        # Skip header rows (e.g. "Model Group   Limit   Remaining   Resets")
+        if ("model" in low or "group" in low) and ("remaining" in low or "limit" in low) and not re.search(r"\d", low):
+            continue
+
+        # Capture Plan / Tier / Email metadata lines if present
+        plan_m = re.match(r"^(?:plan|tier|subscription)\s*[:\-]\s*(.+)$", stripped_md, re.IGNORECASE)
+        if plan_m and not re.search(r"\d+\s*%", plan_m.group(1)):
+            plan_name = plan_m.group(1).strip()
+            continue
+
+        email_m = re.search(r"[\w.+-]+@[\w.-]+\.[a-zA-Z]{2,}", stripped_md)
+        if email_m and ("account" in low or "email" in low or "signed in" in low or low == email_m.group(0).lower()):
+            email = email_m.group(0)
+            continue
+
+        # Capture AI Credits balance lines (e.g. "AI Credits: 142", "Credits remaining: 86")
+        if "credit" in low and "%" not in stripped_md and not any(m in low for m in ("claude", "gemini", "gpt")):
+            num_m = re.search(r"(\d+(?:,\d{3})*(?:\.\d+)?)", stripped_md)
+            if num_m:
+                val_str = num_m.group(1).replace(",", "")
+                credit_balance = float(val_str) if "." in val_str else int(val_str)
+            continue
+
+        # Try matching percentage OR ratio/count remaining (e.g. "39%", "42 / 100", "42 credits")
+        pct_match = re.search(r"(\d{1,3}(?:\.\d+)?)\s*%", stripped_md)
+        ratio_match = None if pct_match else re.search(r"\b(\d+(?:,\d{3})*)\s*/\s*(\d+(?:,\d{3})*)\b", stripped_md)
+        count_match = None if (pct_match or ratio_match) else re.search(
+            r"\b(\d+(?:,\d{3})*(?:\.\d+)?)\s*(credits?|requests?|msgs?|messages?|prompts?|left|remaining)\b",
+            stripped_md,
+            re.IGNORECASE,
+        )
+
+        if not (pct_match or ratio_match or count_match):
+            # Could be a model-group section heading above indented 5h / weekly rows
+            if _is_heading_line(stripped_md):
+                current_group = stripped_md.strip("# :-•·")
+            continue
+
+        # Handle pipe-delimited Markdown tables cleanly when present
+        remaining_fraction: float | None = None
+        remaining_amount: Any = None
+        label_source = ""
+        reset_source = ""
+
+        if "|" in stripped_md and stripped_md.count("|") >= 2:
+            cells = [c.strip() for c in stripped_md.strip("|").split("|")]
+            val_idx = -1
+            for ci, cell in enumerate(cells):
+                if re.search(r"\d+(?:\.\d+)?\s*%|\d+\s*/\s*\d+|\b\d+\s*(?:credits?|left|remaining)\b", cell, re.IGNORECASE):
+                    val_idx = ci
+                    break
+            if val_idx != -1:
+                label_source = " ".join(c for c in cells[:val_idx] if c)
+                reset_source = " ".join(c for c in cells[val_idx + 1 :] if c)
+                val_cell = cells[val_idx]
+                pm = re.search(r"(\d{1,3}(?:\.\d+)?)\s*%", val_cell)
+                rm = re.search(r"(\d+(?:,\d{3})*)\s*/\s*(\d+(?:,\d{3})*)", val_cell)
+                if pm:
+                    remaining_fraction = max(0.0, min(1.0, float(pm.group(1)) / 100.0))
+                elif rm:
+                    num = int(rm.group(1).replace(",", ""))
+                    den = max(1, int(rm.group(2).replace(",", "")))
+                    remaining_fraction = max(0.0, min(1.0, num / den))
+                    remaining_amount = f"{num}/{den}"
+                else:
+                    remaining_amount = val_cell
+            else:
+                continue
+        else:
+            match = pct_match or ratio_match or count_match
+            assert match is not None
+            label_source = stripped_md[: match.start()].strip(" |:\t·-•")
+            reset_source = stripped_md[match.end() :].strip(" |:\t·-•")
+            if pct_match:
+                remaining_fraction = max(0.0, min(1.0, float(pct_match.group(1)) / 100.0))
+            elif ratio_match:
+                num = int(ratio_match.group(1).replace(",", ""))
+                den = max(1, int(ratio_match.group(2).replace(",", "")))
+                remaining_fraction = max(0.0, min(1.0, num / den))
+                remaining_amount = f"{num}/{den}"
+            elif count_match:
+                remaining_amount = f"{count_match.group(1)} {count_match.group(2).lower()}"
+
+        # Also check if a window hint appeared after the percentage (e.g. "39% (weekly) resets in 4d")
+        label_clean, window_hint = _clean_group_and_window(label_source, fallback_group=current_group)
+        if not window_hint:
+            _, window_hint = _clean_group_and_window(reset_source)
+
+        reset_time, reset_sec = parse_human_reset_time(reset_source, ref)
+        win_suffix = window_hint or ("five_hour" if (reset_sec is not None and reset_sec <= 6 * 3600) else "weekly")
+        bid_base = re.sub(r"[^a-z0-9]+", "_", label_clean.lower()).strip("_") or f"quota_{idx}"
+        bid = f"{bid_base}_{re.sub(r'[^a-z0-9]+', '_', win_suffix.lower()).strip('_')}"
+
+        # Ensure unique IDs if multiple identical labels exist
+        existing_ids = {b["id"] for b in buckets}
+        if bid in existing_ids:
+            bid = f"{bid}_{idx}"
+
         buckets.append(
             normalize_bucket_entry(
                 bid,
                 {
-                    "label": label_part,
-                    "remaining_fraction": pct / 100.0,
+                    "label": label_clean,
+                    "window": window_hint or "",
+                    "remaining_fraction": remaining_fraction,
+                    "remaining_amount": remaining_amount,
                     "reset_time": reset_time,
                     "reset_in_seconds": reset_sec,
                 },
                 ref,
             )
         )
-    return buckets
+
+    return {
+        "buckets": buckets,
+        "plan_name": plan_name,
+        "email": email,
+        "credit_balance": credit_balance,
+    }
+
+
+def parse_usage_text_fallback(text: str, ref: dt.datetime) -> list[dict[str, Any]]:
+    """Backwards-compatible wrapper returning parsed quota buckets from text."""
+    return parse_usage_text_rich(text, ref)["buckets"]
 
 
 def read_cli_settings(settings_path: Path = CLI_SETTINGS_PATH) -> dict[str, Any]:
@@ -368,11 +601,19 @@ def normalize_payload(
 ) -> dict[str, Any]:
     ref_dt = ref or now_utc()
     prev = previous_state or {}
-    raw_dict = raw_json if isinstance(raw_json, dict) else {}
 
-    buckets = extract_buckets_from_json(raw_json, ref_dt)
-    if not buckets and raw_text:
-        buckets = parse_usage_text_fallback(raw_text, ref_dt)
+    unwrapped_json, unwrapped_text, envelope_err = unwrap_cli_envelope(raw_json)
+    if envelope_err and not error_message:
+        error_message = envelope_err
+
+    raw_dict = unwrapped_json if isinstance(unwrapped_json, dict) else {}
+    buckets = extract_buckets_from_json(unwrapped_json, ref_dt)
+
+    text_meta: dict[str, Any] = {}
+    parse_target_text = unwrapped_text if unwrapped_text is not None else raw_text
+    if not buckets and parse_target_text:
+        text_meta = parse_usage_text_rich(parse_target_text, ref_dt)
+        buckets = text_meta["buckets"]
 
     # Extract plan, account, credits, and estimated cost if provided
     account_obj = raw_dict.get("account") if isinstance(raw_dict.get("account"), dict) else {}
@@ -383,14 +624,17 @@ def normalize_payload(
     tier = (
         raw_dict.get("subscription_tier")
         or raw_dict.get("subscriptionTier")
+        or raw_dict.get("plan_tier")
         or plan_obj.get("name")
         or plan_obj.get("tier")
         or account_obj.get("subscription_tier")
+        or text_meta.get("plan_name")
         or prev.get("plan", {}).get("name")
     )
     email = (
         raw_dict.get("email")
         or account_obj.get("email")
+        or text_meta.get("email")
         or prev.get("account", {}).get("email")
     )
     plan_kind = classify_plan_kind(tier, raw_dict.get("account_type") or account_obj.get("type"))
@@ -401,6 +645,8 @@ def normalize_payload(
         credit_balance = credits_obj.get("balance")
     if credit_balance is None:
         credit_balance = raw_dict.get("ai_credits") or raw_dict.get("aiCredits")
+    if credit_balance is None:
+        credit_balance = text_meta.get("credit_balance")
     if credit_balance is None:
         credit_balance = prev.get("credits", {}).get("balance")
 
@@ -691,6 +937,50 @@ def scan_local_transcripts(
     return discovered
 
 
+def fetch_agy_credits(agy_bin: str, timeout_sec: int = 8) -> int | float | None:
+    """Best-effort query for Google One AI Credits balance via `agy -p "/credits" --output-format json`."""
+    try:
+        proc = subprocess.run(
+            [agy_bin, "-p", "/credits", "--output-format", "json"],
+            capture_output=True,
+            text=True,
+            timeout=timeout_sec,
+            check=False,
+        )
+    except (subprocess.TimeoutExpired, OSError):
+        return None
+
+    stdout = (proc.stdout or "").strip()
+    if proc.returncode != 0 or not stdout:
+        return None
+
+    text = stdout
+    try:
+        parsed = json.loads(stdout)
+        _, unwrapped, err = unwrap_cli_envelope(parsed)
+        if err:
+            return None
+        if isinstance(parsed, dict):
+            for key in ("balance", "remaining", "ai_credits", "credits"):
+                v = parsed.get(key)
+                if isinstance(v, (int, float)):
+                    return v
+        if unwrapped:
+            text = unwrapped
+    except json.JSONDecodeError:
+        pass
+
+    clean = re.sub(r"\x1b\[[0-9;]*m", "", text)
+    for line in clean.splitlines():
+        low = line.lower()
+        if any(k in low for k in ("balance", "remaining", "available", "ai credits", "credits")):
+            m = re.search(r"(\d+(?:,\d{3})*(?:\.\d+)?)", line)
+            if m:
+                val_str = m.group(1).replace(",", "")
+                return float(val_str) if "." in val_str else int(val_str)
+    return None
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Sync Antigravity quota and active jobs for Ubuntu GNOME widget.")
     parser.add_argument("--state-file", type=Path, default=None, help="Override state.json output path.")
@@ -702,6 +992,7 @@ def main(argv: list[str] | None = None) -> int:
     )
     parser.add_argument("--scan-jobs-only", action="store_true", help="Only scan local transcripts for active jobs.")
     parser.add_argument("--print-path", action="store_true", help="Print state.json path and exit.")
+    parser.add_argument("--debug", action="store_true", help="Print raw unwrapped `agy usage` response and parsed JSON.")
     parser.add_argument("--quiet", action="store_true", help="Suppress stdout summary.")
     args = parser.parse_args(argv)
 
@@ -752,9 +1043,27 @@ def main(argv: list[str] | None = None) -> int:
         raw_text=raw_text,
         error_message=err,
     )
+
+    # Fetch Google One AI Credits balance if not already included in `agy usage`
+    if (
+        state["status"] == "ok"
+        and not state["plan"]["is_workspace"]
+        and not state["account"]["byok_active"]
+        and state["credits"]["balance"] is None
+    ):
+        bal = fetch_agy_credits(agy_bin)
+        if bal is not None:
+            state["credits"]["balance"] = bal
+
     atomic_write_json(state_path, state)
 
-    if not args.quiet:
+    if args.debug:
+        _, unwrapped, _ = unwrap_cli_envelope(raw_json)
+        print("=== UNWRAPPED AGY USAGE ===")
+        print(unwrapped if unwrapped is not None else (raw_text or "<empty>"))
+        print("=== PARSED STATE.JSON ===")
+        print(json.dumps(state, indent=2))
+    elif not args.quiet:
         print(f"Synced {len(state['buckets'])} quota bucket(s) -> {state_path} (status={state['status']})")
     return 0
 

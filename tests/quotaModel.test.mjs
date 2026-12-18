@@ -150,6 +150,61 @@ test('buildViewModel reflects running and waiting jobs in topBarText', () => {
     assert.equal(vmWaiting.topBarDot, 'warn');
 });
 
+test('buildViewModel preserves Claude weekly and credit-amount buckets alongside Gemini 5h', () => {
+    const raw = {
+        status: 'ok',
+        source: 'agy_usage',
+        updated_at: '2026-12-16T09:29:50Z',
+        plan: {name: 'Google AI Pro', kind: 'personal_pro', is_workspace: false},
+        account: {email: 'dev@gmail.com', byok_active: false},
+        credits: {balance: 142, overages_enabled: true},
+        buckets: [
+            {
+                id: 'gemini_5h',
+                label: 'Gemini 4',
+                category: 'gemini',
+                window: 'five_hour',
+                remaining_percent: 82,
+                reset_in_seconds: 11640,
+            },
+            {
+                id: 'gemini_weekly',
+                label: 'Gemini 4',
+                category: 'gemini',
+                window: 'weekly',
+                remaining_percent: 39,
+                reset_in_seconds: 428400,
+            },
+            {
+                id: 'claude_weekly',
+                label: 'Claude & GPT',
+                category: 'partner',
+                window: 'weekly',
+                remaining_percent: 64,
+                reset_in_seconds: 428400,
+            },
+            {
+                id: 'claude_credits',
+                label: 'Claude Credits',
+                category: 'partner',
+                window: 'weekly',
+                remaining_percent: null,
+                remaining_amount: '120 credits',
+                reset_in_seconds: 428400,
+            },
+        ],
+    };
+
+    const vm = buildViewModel(raw, {nowMs: NOW_MS});
+    assert.equal(vm.modelGroups.length, 3);
+    assert.equal(vm.modelGroups[0].name, 'Gemini 4');
+    assert.match(vm.modelGroups[0].models, /Weekly: 39%/);
+    assert.equal(vm.modelGroups[1].name, 'Claude & GPT');
+    assert.equal(vm.modelGroups[1].statusLabel, '64%');
+    assert.equal(vm.modelGroups[2].name, 'Claude Credits');
+    assert.equal(vm.modelGroups[2].statusLabel, '120 credits');
+});
+
 test('GNOME 50 extension source avoids invalid St props and unsupported CSS', async () => {
     const fs = await import('node:fs');
     const cardSrc = fs.readFileSync(new URL('../extension/lib/cardRenderer.js', import.meta.url), 'utf8');

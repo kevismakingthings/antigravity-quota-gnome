@@ -313,6 +313,46 @@ class SyncDaemonTests(unittest.TestCase):
             self.assertEqual(found[0]["current_step"], "Running unit tests")
             self.assertEqual(found[0]["step_progress"]["total"], 2)
 
+    def test_unwrap_agy_usage_json_envelope_with_claude_and_credits(self) -> None:
+        envelope = {
+            "conversation_id": "",
+            "status": "SUCCESS",
+            "response": (
+                "Plan: Google AI Pro\n"
+                "Model Group             Limit     Remaining    Resets\n"
+                "-----------------------------------------------------------------\n"
+                "Gemini 4 (Neon/Carbon)  5-hour    82%          in 3h 14m\n"
+                "Gemini 4 (Neon/Carbon)  Weekly    39%          in 4d 23h\n"
+                "Claude & GPT            5-hour    95%          in 4h 50m\n"
+                "Claude & GPT            Weekly    64%          in 4d 23h\n"
+                "Claude Credits          Weekly    120 credits  Dec 22, 11:06 PM\n"
+                "AI Credits: 142 remaining\n"
+            ),
+        }
+        raw_text = json.dumps(envelope)
+        res = sync.normalize_payload(
+            raw_json=envelope,
+            source="agy_usage",
+            cli_settings={"use_g1_credits": True, "byok_active": False},
+            raw_text=raw_text,
+            ref=self.ref,
+        )
+        self.assertEqual(res["status"], "ok")
+        self.assertEqual(res["plan"]["name"], "Google AI Pro")
+        self.assertEqual(res["credits"]["balance"], 142)
+        self.assertEqual(len(res["buckets"]), 5)
+
+        labels = [b["label"] for b in res["buckets"]]
+        for lbl in labels:
+            self.assertFalse(lbl.startswith("{"), f"Raw JSON leaked into label: {lbl}")
+        self.assertIn("Gemini 4 (Neon/Carbon)", labels)
+        self.assertIn("Claude & GPT", labels)
+        self.assertIn("Claude Credits", labels)
+
+        claude_credit_bucket = next(b for b in res["buckets"] if b["label"] == "Claude Credits")
+        self.assertEqual(claude_credit_bucket["category"], "partner")
+        self.assertEqual(claude_credit_bucket["remaining_amount"], "120 credits")
+
 
 if __name__ == "__main__":
     unittest.main()

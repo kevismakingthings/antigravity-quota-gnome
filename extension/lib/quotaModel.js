@@ -338,18 +338,84 @@ export function buildViewModel(rawState, options = {}) {
     const primaryShort = pickPrimary(fiveHourBuckets);
     const primaryWeekly = pickPrimary(weeklyBuckets);
 
-    // Choose model groups to display in the breakdown list
-    // Prefer 5-hour buckets when multiple exist; otherwise deduplicate by id/category
-    const modelGroups = (fiveHourBuckets.length > 0 ? fiveHourBuckets : enriched).map(b => ({
-        id: b.id,
-        name: b.label || 'Model Quota',
-        models: b.models || (b.category === 'partner' ? 'Claude · GPT' : 'Gemini 4 family'),
-        category: b.category || 'gemini',
-        pct: b.pct,
-        statusLabel: b.status_label || (b.pct !== null ? `${b.pct}%` : 'Active'),
-        resetShort: b.window === 'shared' ? (b.reset_label || 'Shared tier') : b.countdown,
-        severity: b.severity,
-    }));
+    // Group buckets by clean model group label so NO model group (e.g. Claude / GPT)
+    // is ever hidden just because another group has a 5-hour bucket.
+    const isGenericWeekly = b =>
+        b.window === 'weekly' &&
+        /^(weekly(\s+rate)?\s+limit|weekly\s+quota|weekly)$/i.test(String(b.label || '').trim());
+    const hasSpecificGroups = enriched.some(b => !isGenericWeekly(b));
+
+    const groupedMap = new Map();
+    for (const b of enriched) {
+        if (hasSpecificGroups && primaryShort && isGenericWeekly(b))
+            continue;
+        const groupKey = String(b.label || b.id || 'Model Quota').trim().toLowerCase();
+        if (!groupedMap.has(groupKey))
+            groupedMap.set(groupKey, []);
+        groupedMap.get(groupKey).push(b);
+    }
+
+    const modelGroups = [];
+    for (const entries of groupedMap.values()) {
+        const shortEntry = entries.find(e => e.window === 'five_hour') || null;
+        const weeklyEntry = entries.find(e => e.window === 'weekly') || null;
+        const primaryEntry = shortEntry || weeklyEntry || entries[0];
+        const secondaryEntry = shortEntry && weeklyEntry ? weeklyEntry : null;
+
+        const formatBucketValue = entry => {
+            if (entry.status_label)
+                return entry.status_label;
+            if (entry.remaining_amount !== null && entry.remaining_amount !== undefined && entry.pct === null)
+                return String(entry.remaining_amount);
+            if (entry.pct !== null) {
+                if (entry.remaining_amount !== null && entry.remaining_amount !== undefined)
+                    return `${entry.pct}% (${entry.remaining_amount})`;
+                return `${entry.pct}%`;
+            }
+            return 'Active';
+        };
+
+        const subParts = [];
+        if (primaryEntry.models) {
+            subParts.push(primaryEntry.models);
+        } else if (primaryEntry.category === 'partner') {
+            subParts.push('Claude · Partner models');
+        } else if (primaryEntry.category === 'gemini') {
+            subParts.push('Gemini 4 family');
+        }
+
+        if (secondaryEntry) {
+            const wkVal = formatBucketValue(secondaryEntry);
+            const wkReset = secondaryEntry.countdown !== '—' ? ` · ${secondaryEntry.countdown}` : '';
+            subParts.push(`Weekly: ${wkVal}${wkReset}`);
+        } else if (primaryEntry.window === 'weekly') {
+            subParts.push('Weekly limit');
+        } else if (primaryEntry.window === 'five_hour') {
+            subParts.push('5-hour limit');
+        }
+
+        // Worst severity across the group's windows
+        const groupSeverity = [primaryEntry, secondaryEntry]
+            .filter(Boolean)
+            .some(e => e.severity === 'danger')
+            ? 'danger'
+            : ([primaryEntry, secondaryEntry].filter(Boolean).some(e => e.severity === 'warn')
+                ? 'warn'
+                : 'healthy');
+
+        modelGroups.push({
+            id: primaryEntry.id,
+            name: primaryEntry.label || 'Model Quota',
+            models: subParts.join(' · '),
+            category: primaryEntry.category || 'gemini',
+            pct: primaryEntry.pct,
+            statusLabel: formatBucketValue(primaryEntry),
+            resetShort: primaryEntry.window === 'shared'
+                ? (primaryEntry.reset_label || 'Shared tier')
+                : primaryEntry.countdown,
+            severity: groupSeverity,
+        });
+    }
 
     // Overall severity
     const lowestPct = enriched.reduce((min, b) => {
